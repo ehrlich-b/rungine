@@ -17,7 +17,7 @@
   // Centerline at vertical mid; +pawns = up.
   function evalToPawns(m: main.MoveDetail): number {
     if (m.evalMate !== undefined && m.evalMate !== null) {
-      return m.evalMate > 0 ? maxPawns : -maxPawns;
+      return (m.evalMate > 0 ? maxPawns : -maxPawns) * (m.side === 'b' ? -1 : 1);
     }
     if (m.evalCp !== undefined && m.evalCp !== null) {
       let p = m.evalCp / 100;
@@ -95,9 +95,11 @@
     if (!onJump) return;
     if (e.key === 'ArrowLeft') {
       e.preventDefault();
+      e.stopPropagation();
       onJump(Math.max(1, currentPly - 1));
     } else if (e.key === 'ArrowRight') {
       e.preventDefault();
+      e.stopPropagation();
       onJump(Math.min(moves.length, currentPly + 1));
     }
   }

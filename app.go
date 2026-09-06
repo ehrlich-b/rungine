@@ -9,6 +9,7 @@ import (
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
+	chessutil "rungine/internal/chess"
 	"rungine/internal/database"
 	"rungine/internal/registry"
 	"rungine/internal/uci"
@@ -107,6 +108,9 @@ func (a *App) loadInstalledEngines() {
 
 // shutdown is called when the app is closing.
 func (a *App) shutdown(_ context.Context) {
+	if a.tournaments != nil {
+		a.tournaments.Shutdown()
+	}
 	a.engines.Shutdown()
 	if a.db != nil {
 		_ = a.db.Close()
@@ -158,12 +162,13 @@ func (a *App) SetEngineOption(id, name, value string) error {
 
 // AnalysisParams holds parameters for starting analysis.
 type AnalysisParams struct {
-	FEN       string   `json:"fen"`
-	Moves     []string `json:"moves"`
-	EngineIDs []string `json:"engineIds"`
-	Infinite  bool     `json:"infinite"`
-	Depth     int      `json:"depth"`
-	MoveTime  int      `json:"moveTime"` // milliseconds
+	AnalysisID string   `json:"analysisId"`
+	FEN        string   `json:"fen"`
+	Moves      []string `json:"moves"`
+	EngineIDs  []string `json:"engineIds"`
+	Infinite   bool     `json:"infinite"`
+	Depth      int      `json:"depth"`
+	MoveTime   int      `json:"moveTime"` // milliseconds
 }
 
 // StartAnalysis begins analysis on the specified engines.
@@ -179,7 +184,7 @@ func (a *App) StartAnalysis(params AnalysisParams) error {
 	if !params.Infinite && params.Depth == 0 && params.MoveTime == 0 {
 		goParams.Infinite = true
 	}
-	return a.engines.StartAnalysis(params.FEN, params.Moves, params.EngineIDs, goParams)
+	return a.engines.StartAnalysisScoped(params.AnalysisID, params.FEN, params.Moves, params.EngineIDs, goParams)
 }
 
 // StopAnalysis stops analysis on the specified engines.
@@ -190,6 +195,11 @@ func (a *App) StopAnalysis(engineIDs []string) error {
 // SetAnalysisThrottle sets the UI update rate in Hz.
 func (a *App) SetAnalysisThrottle(hz int) {
 	a.engines.SetThrottleRate(hz)
+}
+
+// AnalysisMovesToSAN renders a principal variation from its search position.
+func (a *App) AnalysisMovesToSAN(fen string, moves []string) ([]string, error) {
+	return chessutil.UCIToSAN(fen, moves)
 }
 
 // ListAvailableEngines returns engines available for installation from the registry.

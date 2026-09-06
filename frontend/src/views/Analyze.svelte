@@ -1,512 +1,164 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
-  import { App, on } from '../lib/wails';
+  import { onMount } from 'svelte';
   import Board from '../components/Board.svelte';
   import EvalBar from '../components/EvalBar.svelte';
-  import { STARTING_FEN, parseFEN, uciToArrow, whitePov, type Arrow } from '../lib/chess';
-  import type { registry } from '../../wailsjs/go/models';
+  import AnalysisMoves from '../components/AnalysisMoves.svelte';
+  import AnalysisEngines from '../components/analysis/AnalysisEngines.svelte';
+  import { STARTING_FEN, parseFEN, uciToArrow, type Arrow } from '../lib/chess';
+  import { analysisTabs, activeAnalysisTab, applyAnalysisMove, closeAnalysis, exportPGN, getAnalysisPosition, openAnalysis, pathTo, type AnalysisNode, type AnalysisTab } from '../lib/analysis';
+  import { savePGN } from '../lib/files';
+  import { returnToGame } from '../lib/gameSource';
 
-  const MULTIPV = 3;
+  let selected = $state<string | null>(null), legalMoves = $state<string[]>([]), error = $state('');
+  let fenDraft = $state(STARTING_FEN), pgnDraft = $state(''), importOpen = $state(false);
+  let previewLine = $state<string[] | null>(null);
+  let previewFens = $state<string[]>([]), previewIndex = $state(0), previewGeneration = 0;
+  let evaluation = $state<{ cp: number | null; mate: number | null } | null>(null);
+  let promotion = $state<{ base: string; moves: string[] } | null>(null);
+  let boardSize = $state(48), legalRequest = 0;
+  let lastPositionKey = '';
+  let moveQueue: Promise<void> = Promise.resolve();
+  let tab = $derived(activeAnalysisTab($analysisTabs));
+  let node = $derived(tab?.nodes[tab.currentId]);
+  let path = $derived(tab ? pathTo(tab) : []);
+  let moves = $derived(path.map((item) => item.uci));
+  let previewArrows = $derived.by<Arrow[]>(() => { const move = previewLine?.[0]; const arrow = move ? uciToArrow(move, 'var(--accent)', 1) : null; return arrow ? [arrow] : []; });
+  let shownFen = $derived(previewIndex > 0 ? previewFens[previewIndex] ?? node?.fen : node?.fen);
+  let shownMove = $derived(previewIndex > 0 ? previewLine?.[previewIndex - 1] ?? null : node?.uci || null);
 
-  type Line = {
-    multipv: number;
-    depth: number;
-    seldepth: number;
-    evalCp: number | null;
-    evalMate: number | null;
-    nodes: number;
-    nps: number;
-    timeMs: number;
-    pv: string[];
-  };
+  function updateTab(change: (tab: AnalysisTab) => AnalysisTab) {
+    if (!tab) return;
+    analysisTabs.update((ws) => ({ ...ws, tabs: ws.tabs.map((item) => item.id === tab!.id ? change(item) : item) }));
+  }
+  async function refreshLegal() {
+    if (!tab) return;
+    const request = ++legalRequest, tabId = tab.id, nodeId = tab.currentId, rootFen = tab.rootFen, pathMoves = [...moves];
+    try { const result = await getAnalysisPosition(rootFen, pathMoves); if (request === legalRequest && tab?.id === tabId && tab.currentId === nodeId) { legalMoves = result.legalMoves ?? []; error = ''; } }
+    catch (e) { legalMoves = []; if ((window as any).go?.main?.App?.GetAnalysisPosition) error = String(e); }
+  }
+  $effect(() => { const key=`${tab?.id ?? ''}/${tab?.currentId ?? ''}`; if(lastPositionKey&&key!==lastPositionKey)clearPreview(); lastPositionKey=key; void refreshLegal(); selected=null; });
 
-  type EngineState = {
-    id: string;
-    name: string;
-    lines: Record<number, Line>;
-  };
-
-  let installed = $state<registry.InstalledEngine[]>([]);
-  let selected = $state<string[]>([]);
-  let fen = $state(STARTING_FEN);
-  let analyzing = $state(false);
-  let error = $state<string | null>(null);
-  let states = $state<Record<string, EngineState>>({});
-  let unsubs: Array<() => void> = [];
-
-  async function refresh() {
-    try {
-      installed = (await App.ListInstalledEngines()) ?? [];
-    } catch (e) {
-      error = `Refresh failed: ${e}`;
+  async function setPreview(line: string[] | null) {
+    if (!line?.length || !tab) return;
+    const generation = ++previewGeneration, rootFen = tab.rootFen, baseMoves = [...moves];
+    previewLine = [...line]; previewFens = [node?.fen ?? rootFen]; previewIndex = 1;
+    const built = [node?.fen ?? rootFen];
+    for (let i=0;i<line.length;i++) {
+      try { const result = await applyAnalysisMove(rootFen,[...baseMoves,...line.slice(0,i)],line[i]); if(generation!==previewGeneration)return; built.push(result.fen); previewFens=[...built]; }
+      catch { if(generation===previewGeneration) { previewLine=line.slice(0,i); previewIndex=Math.min(previewIndex,i); } return; }
     }
   }
+  function clearPreview() { ++previewGeneration; previewLine=null; previewFens=[]; previewIndex=0; }
 
-  function toggle(id: string) {
-    if (selected.includes(id)) selected = selected.filter((x) => x !== id);
-    else selected = [...selected, id];
+  function currentPiece(square: string): string | null {
+    try { const p = parseFEN(node?.fen ?? tab?.rootFen ?? STARTING_FEN); return p.board[8 - Number(square[1])][square.charCodeAt(0) - 97]; }
+    catch { return null; }
   }
-
-  async function start() {
-    error = null;
-    if (selected.length === 0) {
-      error = 'Select at least one engine.';
-      return;
+  function clickSquare(square: string) {
+    if (!tab) return;
+    if (selected) {
+      const candidates = legalMoves.filter((move) => move.startsWith(selected!) && move.slice(2, 4) === square);
+      if (candidates.length > 1 && candidates.some((item) => item.length === 5)) { promotion={base:`${selected}${square}`,moves:candidates}; return; }
+      const move = candidates[0]; if (move) { queueMove(move); return; }
     }
-    try {
-      states = {};
-      for (const id of selected) {
-        const eng = installed.find((e) => e.ID === id);
-        if (!eng) continue;
-        states[id] = { id, name: eng.Name, lines: {} };
+    const piece = currentPiece(square), turn = (node?.fen ?? tab.rootFen).split(/\s+/)[1];
+    selected = piece && ((turn === 'w') === (piece === piece.toUpperCase())) ? square : null;
+  }
+  type MoveTarget = { tabId: string; parentId: string; rootFen: string; pathMoves: string[] };
+  function target(): MoveTarget | null {
+    return tab ? { tabId: tab.id, parentId: tab.currentId, rootFen: tab.rootFen, pathMoves: [...moves] } : null;
+  }
+  function queueMove(uci: string) {
+    const origin = target();
+    if (!origin) return;
+    const promotionMoves = legalMoves.filter(move => move.startsWith(uci) && move.length === 5);
+    if (uci.length === 4 && promotionMoves.length > 1) { promotion={base:uci,moves:promotionMoves}; return; }
+    moveQueue = moveQueue.then(async () => { await insertMove(origin, uci); }).catch(e => { error=String(e); });
+  }
+  async function insertMove(origin: MoveTarget, uci: string): Promise<string | undefined> {
+    const { tabId, parentId, rootFen, pathMoves } = origin;
+    const result = await applyAnalysisMove(rootFen, pathMoves, uci);
+    const liveTab = $analysisTabs.tabs.find(item => item.id === tabId);
+    if (!liveTab?.nodes[parentId]) return;
+    const existing = liveTab.nodes[parentId].children.find(id => liveTab.nodes[id]?.uci === uci);
+    const id = existing ?? `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const newNode: AnalysisNode = { id, parentId, uci, san: result.san?.at(-1) ?? uci, fen: result.fen, children: [] };
+    analysisTabs.update(ws => ({ ...ws, tabs: ws.tabs.map(t => {
+      if (t.id !== tabId) return t;
+      const parent = t.nodes[parentId];
+      const currentId = t.currentId === parentId ? id : t.currentId;
+      if (existing) return { ...t, currentId };
+      let mainEnd = 'root';
+      while (t.mainline[mainEnd]) mainEnd = t.mainline[mainEnd];
+      return { ...t, result: mainEnd === parentId ? result.outcome ?? t.result : t.result, currentId,
+        nodes: { ...t.nodes, [parentId]: { ...parent, children: [...parent.children, id] }, [id]: newNode },
+        mainline: t.mainline[parentId] ? t.mainline : { ...t.mainline, [parentId]: id } };
+    }) }));
+    if (tab?.id === tabId && tab.currentId === id) legalMoves = result.legalMoves ?? [];
+    return id;
+  }
+  function keepLine(line: string[]) {
+    const origin = target();
+    if (!origin) return;
+    const variation = [...line];
+    moveQueue = moveQueue.then(async () => {
+      for (const move of variation) {
+        const next = await insertMove(origin, move);
+        if (!next) break;
+        origin.parentId = next; origin.pathMoves = [...origin.pathMoves, move];
       }
-      states = { ...states };
-
-      for (const id of selected) {
-        try {
-          await App.StartEngine(id);
-        } catch {
-          // Already started — proceed.
-        }
-        // Ask for ranked lines; engines that lack MultiPV ignore this.
-        try {
-          await App.SetEngineOption(id, 'MultiPV', String(MULTIPV));
-        } catch {
-          // Unsupported — single line is fine.
-        }
-      }
-      await App.StartAnalysis({
-        fen,
-        moves: [],
-        engineIds: selected,
-        infinite: true,
-        depth: 0,
-        moveTime: 0,
-      } as any);
-      analyzing = true;
-    } catch (e) {
-      error = `Start failed: ${e}`;
-    }
+    }).catch(e => { error=String(e); });
   }
-
-  async function stop() {
-    if (!analyzing) return;
-    try {
-      await App.StopAnalysis(selected);
-    } catch (e) {
-      error = `Stop failed: ${e}`;
-    } finally {
-      analyzing = false;
-    }
+  function navigate(direction: -1 | 1) {
+    if (!tab) return;
+    if (direction < 0) { const parent = tab.nodes[tab.currentId]?.parentId; if (parent) updateTab((t) => ({...t,currentId:parent})); }
+    else { const child = tab.mainline[tab.currentId] ?? tab.nodes[tab.currentId]?.children[0]; if (child) updateTab((t) => ({...t,currentId:child})); }
   }
-
-  function resetPosition() {
-    fen = STARTING_FEN;
+  async function loadFen() { try { await openAnalysis({title:`Position ${$analysisTabs.tabs.length + 1}`,fen:fenDraft}); importOpen=false; error=''; } catch(e) { error=String(e); } }
+  async function loadPgn() { try { await openAnalysis({title:'',fen:STARTING_FEN,pgn:pgnDraft}); importOpen=false; pgnDraft=''; error=''; } catch(e) { error=String(e); } }
+  async function exportCurrent() {
+    if (!tab) return;
+    try { await savePGN(exportPGN(tab), `${tab.title.replace(/[^a-z0-9]+/gi,'-').replace(/^-|-$/g,'') || 'analysis'}.pgn`); }
+    catch(e) { error=String(e); }
   }
-
-  // ---- score helpers (analysis scores are side-to-move POV; show white POV) ----
-
-  let turn = $derived.by<'w' | 'b'>(() => {
-    try {
-      return parseFEN(fen).turn;
-    } catch {
-      return 'w';
-    }
-  });
-
-  function whiteCp(line: Line): number | null {
-    if (line.evalCp === null) return null;
-    return whitePov(line.evalCp, turn);
-  }
-  function whiteMate(line: Line): number | null {
-    if (line.evalMate === null) return null;
-    return whitePov(line.evalMate, turn);
-  }
-
-  function fmtEval(line: Line): string {
-    const mate = whiteMate(line);
-    if (mate !== null) return mate > 0 ? `M${mate}` : `-M${-mate}`;
-    const cp = whiteCp(line);
-    if (cp !== null) {
-      const p = cp / 100;
-      return p >= 0 ? `+${p.toFixed(2)}` : p.toFixed(2);
-    }
-    return '—';
-  }
-
-  function evalClass(line: Line | null): string {
-    if (!line) return '';
-    const mate = whiteMate(line);
-    if (mate !== null) return mate > 0 ? 'good' : 'bad';
-    const cp = whiteCp(line);
-    if (cp !== null) {
-      if (cp > 50) return 'good';
-      if (cp < -50) return 'bad';
-    }
-    return '';
-  }
-
-  function fmtNumber(n: number): string {
-    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-    if (n >= 1_000) return `${(n / 1_000).toFixed(0)}k`;
-    return n.toString();
-  }
-
-  function rankedLines(s: EngineState): Line[] {
-    return Object.values(s.lines).sort((a, b) => a.multipv - b.multipv);
-  }
-
-  let engineStates = $derived(Object.values(states));
-
-  // Primary engine = first selected with at least one line; drives the eval
-  // bar and the board arrows.
-  let primary = $derived.by<EngineState | null>(() => {
-    for (const id of selected) {
-      const s = states[id];
-      if (s && Object.keys(s.lines).length > 0) return s;
-    }
-    return null;
-  });
-  let primaryBest = $derived(primary ? primary.lines[1] ?? rankedLines(primary)[0] ?? null : null);
-
-  let barCp = $derived(primaryBest ? whiteCp(primaryBest) : null);
-  let barMate = $derived(primaryBest ? whiteMate(primaryBest) : null);
-
-  let boardArrows = $derived.by<Arrow[]>(() => {
-    if (!primary) return [];
-    const arrows: Arrow[] = [];
-    for (const line of rankedLines(primary)) {
-      const top = line.multipv <= 1;
-      const a = uciToArrow(
-        line.pv[0],
-        top ? 'var(--accent)' : 'rgba(148, 163, 184, 0.55)',
-        top ? 1 : 0.7,
-      );
-      if (a) arrows.push(a);
-    }
-    return arrows;
-  });
-
-  onMount(() => {
-    refresh();
-    unsubs.push(
-      on<any>('analysis:info', (info) => {
-        if (!info || !info.EngineID) return;
-        const id = info.EngineID;
-        const cur = states[id];
-        if (!cur) return;
-        const mpv = info.MultiPV && info.MultiPV > 0 ? info.MultiPV : 1;
-        const score = info.Score ?? {};
-        const line: Line = {
-          multipv: mpv,
-          depth: info.Depth ?? 0,
-          seldepth: info.SelDepth ?? 0,
-          evalCp: score.Centipawns ?? null,
-          evalMate: score.Mate ?? null,
-          nodes: info.Nodes ?? 0,
-          nps: info.NPS ?? 0,
-          timeMs: info.Time ? Math.round(info.Time / 1_000_000) : 0,
-          pv: info.PV ?? [],
-        };
-        states = { ...states, [id]: { ...cur, lines: { ...cur.lines, [mpv]: line } } };
-      }),
-    );
-  });
-
-  onDestroy(() => {
-    unsubs.forEach((u) => u());
-    if (analyzing && selected.length > 0) {
-      App.StopAnalysis(selected).catch(() => {});
-    }
-  });
+  function keydown(event: KeyboardEvent) { if ((event.target as HTMLElement)?.matches('input, textarea, select')) return; if(event.key==='ArrowLeft'){event.preventDefault();navigate(-1)} if(event.key==='ArrowRight'){event.preventDefault();navigate(1)} if(event.key==='Home'&&tab){event.preventDefault();updateTab((t)=>({...t,currentId:'root'}))} if(event.key==='End'&&tab){event.preventDefault();let id=tab.currentId;while(tab.mainline[id]??tab.nodes[id]?.children[0])id=tab.mainline[id]??tab.nodes[id].children[0];updateTab((t)=>({...t,currentId:id}))} if(event.key.toLowerCase()==='f'){event.preventDefault();updateTab((t)=>({...t,flipped:!t.flipped}))} }
+  function measureBoard(element: HTMLElement) { const update=()=>{ const byWidth=Math.floor((element.clientWidth-46)/8), byHeight=Math.floor((window.innerHeight-190)/8); boardSize=Math.max(34,Math.min(64,byWidth,byHeight)); }; const observer=new ResizeObserver(update); observer.observe(element); window.addEventListener('resize',update); update(); return {destroy(){observer.disconnect();window.removeEventListener('resize',update)}}; }
+  onMount(() => { window.addEventListener('keydown',keydown); return () => window.removeEventListener('keydown',keydown); });
 </script>
 
-<section class="page">
-  <header>
-    <h1>Analyze</h1>
-    {#if analyzing}
-      <button class="danger" onclick={stop}>Stop</button>
-    {:else}
-      <button class="primary" onclick={start} disabled={selected.length === 0}>
-        Start analysis
-      </button>
-    {/if}
-  </header>
-
-  {#if error}
-    <div class="error">{error}</div>
-  {/if}
-
-  <div class="layout">
-    <div class="left">
-      <div class="board-and-eval">
-        <EvalBar cp={barCp} mate={barMate} />
-        <Board {fen} size={48} arrows={boardArrows} />
-      </div>
-      {#if primaryBest}
-        <div class="big-eval {evalClass(primaryBest)}">{fmtEval(primaryBest)}</div>
-      {/if}
-      <label class="block">
-        <span class="label">FEN</span>
-        <input bind:value={fen} spellcheck="false" disabled={analyzing} />
-      </label>
-      <button onclick={resetPosition} disabled={analyzing}>Reset to startpos</button>
-
-      <h3>Engines</h3>
-      {#if installed.length === 0}
-        <p class="muted">Install engines first from the Engines tab.</p>
-      {:else}
-        <div class="engines">
-          {#each installed as eng (eng.ID)}
-            {@const checked = selected.includes(eng.ID)}
-            <label class="check" class:on={checked}>
-              <input
-                type="checkbox"
-                {checked}
-                disabled={analyzing}
-                onchange={() => toggle(eng.ID)} />
-              <span>{eng.Name}</span>
-              <span class="muted">{eng.Version}</span>
-            </label>
-          {/each}
-        </div>
-      {/if}
-    </div>
-
-    <div class="panels">
-      {#if engineStates.length === 0}
-        <div class="hint-card muted">
-          Pick one or more engines and click Start to see ranked engine lines
-          stream live here, with the top moves drawn on the board.
-        </div>
-      {:else}
-        {#each engineStates as s (s.id)}
-          {@const ranked = rankedLines(s)}
-          {@const best = ranked[0] ?? null}
-          <div class="panel">
-            <div class="panel-head">
-              <strong>{s.name}</strong>
-              {#if best}
-                <span class="eval {evalClass(best)}">{fmtEval(best)}</span>
-                <span class="muted">depth {best.depth}/{best.seldepth || '—'}</span>
-                <span class="meta muted">{fmtNumber(best.nodes)} nodes · {fmtNumber(best.nps)} nps · {(best.timeMs / 1000).toFixed(1)}s</span>
-              {:else}
-                <span class="muted">thinking…</span>
-              {/if}
-            </div>
-            {#each ranked as line (line.multipv)}
-              <div class="line">
-                <span class="line-eval {evalClass(line)}">{fmtEval(line)}</span>
-                <span class="line-depth muted">d{line.depth}</span>
-                <span class="line-pv">{line.pv.slice(0, 14).join(' ') || '…'}</span>
-              </div>
-            {/each}
-          </div>
-        {/each}
-      {/if}
-    </div>
+<section class="analysis-page">
+  <div class="tabbar">
+    {#each $analysisTabs.tabs as item (item.id)}
+      <button class:active={item.id === $analysisTabs.activeId} onclick={() => analysisTabs.update((ws) => ({...ws,activeId:item.id}))}>{item.title}</button>
+      {#if $analysisTabs.tabs.length > 1}<button class="close" aria-label="Close {item.title}" onclick={() => closeAnalysis(item.id)}>×</button>{/if}
+    {/each}
+    <button class="new" aria-label="New analysis" onclick={() => openAnalysis({title:`Analysis ${$analysisTabs.tabs.length + 1}`,fen:STARTING_FEN})}>+</button>
   </div>
+  {#if tab && node}
+    <div class="toolbar">
+      <button onclick={() => importOpen=!importOpen}>Import</button><button onclick={exportCurrent}>Export PGN</button><button onclick={() => updateTab((t)=>({...t,flipped:!t.flipped}))}>Flip</button>
+      <button onclick={() => navigate(-1)} aria-label="Previous move">←</button><button onclick={() => navigate(1)} aria-label="Next move">→</button>
+      {#if tab.source}<button onclick={() => returnToGame(tab!.source!)}>Source game</button>{/if}<span class="spacer"></span><span class="turn">{node.fen.split(/\s+/)[1] === 'w' ? 'White' : 'Black'}</span>
+    </div>
+    {#if importOpen}<div class="importer"><label>FEN <input aria-label="FEN" bind:value={fenDraft} spellcheck="false" /></label><button onclick={loadFen}>Load FEN</button><label>PGN <textarea aria-label="PGN" bind:value={pgnDraft} rows="3"></textarea></label><button onclick={loadPgn} disabled={!pgnDraft.trim()}>Load PGN</button></div>{/if}
+    {#if error}<div class="error">{error}</div>{/if}
+    <div class="workspace">
+      <div class="board-column" use:measureBoard>
+        <div class="board-row"><EvalBar cp={evaluation?.cp} mate={evaluation?.mate} flipped={tab.flipped} /><Board fen={shownFen} size={boardSize} flipped={tab.flipped} lastMove={shownMove} arrows={previewIndex ? [] : previewArrows} legalMoves={previewIndex ? [] : legalMoves} selectedSquare={previewIndex ? null : selected} onSquareClick={previewIndex ? undefined : clickSquare} onMove={previewIndex ? undefined : queueMove} /></div>
+        {#if previewLine}<div class="preview"><button aria-label="Previous preview move" onclick={() => previewIndex=Math.max(0,previewIndex-1)}>←</button><span>{previewIndex}/{previewLine.length}</span><button aria-label="Next preview move" onclick={() => previewIndex=Math.min(previewFens.length-1,previewIndex+1)}>→</button><button onclick={clearPreview}>Back</button></div>{/if}
+        <div class="under-board"><button onclick={() => updateTab((t)=>({...t,currentId:'root'}))}>Start</button><code>{node.fen}</code></div>
+      </div>
+      <div class="side-column"><div class="move-card"><AnalysisMoves {tab} onSelect={(id) => updateTab((t)=>({...t,currentId:id}))} /></div>{#key tab.id}<AnalysisEngines fen={node.fen} rootFen={tab.rootFen} {moves} analysisKey={tab.id} onKeepLine={keepLine} onPreviewLine={setPreview} onEvaluation={(value) => evaluation=value} />{/key}</div>
+    </div>
+  {/if}
+  {#if promotion}<div class="promotion" role="dialog" aria-label="Promote"><div>{#each promotion.moves as move}<button onclick={() => { const chosen=move; promotion=null; queueMove(chosen); }}>{({q:'Queen',r:'Rook',b:'Bishop',n:'Knight'} as Record<string,string>)[move[4]]}</button>{/each}<button onclick={() => promotion=null}>Cancel</button></div></div>{/if}
 </section>
 
 <style>
-  .page {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-md);
-  }
-
-  header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-  }
-
-  .layout {
-    display: grid;
-    grid-template-columns: minmax(280px, 360px) 1fr;
-    gap: var(--space-lg);
-    align-items: flex-start;
-  }
-
-  @media (max-width: 900px) {
-    .layout {
-      grid-template-columns: 1fr;
-    }
-  }
-
-  .left {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-sm);
-    background: var(--surface-1);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    padding: var(--space-md);
-  }
-
-  .board-and-eval {
-    display: flex;
-    flex-direction: row;
-    align-items: stretch;
-    gap: var(--space-sm);
-  }
-
-  .big-eval {
-    font-family: ui-monospace, SFMono-Regular, monospace;
-    font-size: 1.4rem;
-    font-weight: 700;
-    text-align: center;
-    color: var(--text-primary);
-  }
-  .big-eval.good {
-    color: var(--result-win);
-  }
-  .big-eval.bad {
-    color: var(--result-loss);
-  }
-
-  .block {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-
-  .label {
-    font-size: 0.7rem;
-    color: var(--text-secondary);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-  }
-
-  h3 {
-    font-size: 0.78rem;
-    text-transform: uppercase;
-    letter-spacing: 1px;
-    color: var(--text-secondary);
-    font-weight: 500;
-    margin: var(--space-sm) 0 4px 0;
-  }
-
-  .engines {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    max-height: 240px;
-    overflow-y: auto;
-  }
-
-  .check {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 8px;
-    border-radius: var(--radius-sm);
-    border: 1px solid transparent;
-    cursor: pointer;
-    font-size: 0.85rem;
-  }
-
-  .check:hover {
-    background: var(--surface-2);
-  }
-
-  .check.on {
-    background: rgba(74, 222, 128, 0.08);
-    border-color: rgba(74, 222, 128, 0.3);
-  }
-
-  .panels {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-sm);
-    min-width: 0;
-  }
-
-  .hint-card {
-    text-align: center;
-    padding: var(--space-xl);
-    background: var(--surface-1);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-  }
-
-  .panel {
-    background: var(--surface-1);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    padding: var(--space-md);
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    min-width: 0;
-  }
-
-  .panel-head {
-    display: flex;
-    align-items: baseline;
-    gap: var(--space-sm);
-    flex-wrap: wrap;
-  }
-
-  .panel-head .meta {
-    margin-left: auto;
-    font-size: 0.75rem;
-  }
-
-  .eval {
-    font-family: ui-monospace, SFMono-Regular, monospace;
-    font-weight: 600;
-    color: var(--accent);
-  }
-  .eval.good {
-    color: var(--result-win);
-  }
-  .eval.bad {
-    color: var(--result-loss);
-  }
-
-  .line {
-    display: flex;
-    align-items: baseline;
-    gap: var(--space-sm);
-    font-family: ui-monospace, SFMono-Regular, monospace;
-    font-size: 0.82rem;
-    padding: 2px var(--space-sm);
-    background: var(--surface-2);
-    border-radius: var(--radius-sm);
-    min-width: 0;
-  }
-
-  .line-eval {
-    font-weight: 600;
-    min-width: 3.5em;
-  }
-  .line-eval.good {
-    color: var(--result-win);
-  }
-  .line-eval.bad {
-    color: var(--result-loss);
-  }
-
-  .line-depth {
-    min-width: 2.5em;
-    font-size: 0.75rem;
-  }
-
-  .line-pv {
-    color: var(--text-primary);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    flex: 1;
-    min-width: 0;
-  }
-
-  .error {
-    background: rgba(248, 113, 113, 0.1);
-    border: 1px solid var(--danger);
-    color: var(--danger);
-    padding: var(--space-sm) var(--space-md);
-    border-radius: var(--radius-sm);
-  }
+  .analysis-page{container-type:inline-size;display:flex;flex-direction:column;gap:10px;min-height:100%}.tabbar{display:flex;align-items:stretch;overflow-x:auto;border-bottom:1px solid var(--border)}.tabbar button{border:0;border-radius:0;background:transparent;white-space:nowrap}.tabbar button.active{color:var(--accent);box-shadow:inset 0 -2px var(--accent)}.tabbar .close{margin-left:-9px;padding-inline:7px;color:var(--text-muted)}.tabbar .new{font-size:1.15rem}.toolbar{display:flex;gap:6px;align-items:center}.spacer{flex:1}.turn{font-weight:700;color:var(--text-secondary)}
+  .importer{display:grid;grid-template-columns:minmax(280px,1fr) auto;gap:7px;padding:10px;background:var(--surface-1);border:1px solid var(--border);border-radius:var(--radius-sm)}.importer label{display:grid;grid-template-columns:34px 1fr;gap:7px;align-items:center}.importer textarea{resize:vertical}.error{color:var(--danger);padding:5px 8px;border-left:3px solid var(--danger)}
+  .workspace{display:grid;grid-template-columns:minmax(300px,530px) minmax(280px,1fr);gap:14px;align-items:start;min-width:0}.board-column{min-width:0;width:100%}.board-row{display:flex;gap:6px;justify-content:center}.preview{display:flex;align-items:center;justify-content:center;gap:7px;margin-top:6px}.preview span{min-width:34px;text-align:center;color:var(--text-muted)}.under-board{display:flex;width:100%;gap:8px;align-items:center;margin-top:7px}.under-board code{color:var(--text-muted);font-size:.7rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.side-column{display:flex;flex-direction:column;gap:10px;min-width:0}.move-card{border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-1)}
+  .promotion{position:fixed;inset:0;background:rgba(0,0,0,.42);display:grid;place-items:center;z-index:20}.promotion>div{display:flex;gap:6px;padding:12px;background:var(--surface-1);border:1px solid var(--border);border-radius:var(--radius-md)}
+  @container(max-width:820px){.workspace{grid-template-columns:minmax(0,1fr)}.board-column{max-width:548px;margin-inline:auto}}
+  @media(max-width:520px){.toolbar{overflow-x:auto}.importer{grid-template-columns:minmax(0,1fr)}.importer label{grid-template-columns:1fr}.analysis-page{min-width:0}}
 </style>

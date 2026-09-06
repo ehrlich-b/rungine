@@ -29,8 +29,10 @@ type Engine struct {
 	stdin   io.WriteCloser
 	stdout  io.ReadCloser
 
-	state   EngineState
-	options map[string]UCIOption
+	state       EngineState
+	options     map[string]UCIOption
+	analysisID  string
+	positionFEN string
 
 	outputCh   chan ParsedLine
 	infoCh     chan AnalysisInfo
@@ -212,6 +214,15 @@ func (e *Engine) Go(params GoParams) error {
 	return e.sendCommand(cmd)
 }
 
+// SetAnalysisContext associates subsequent info output with one position.
+// Call it after the prior search has completed and before Go.
+func (e *Engine) SetAnalysisContext(analysisID, fen string) {
+	e.mu.Lock()
+	e.analysisID = analysisID
+	e.positionFEN = fen
+	e.mu.Unlock()
+}
+
 // StopSearch stops the current search.
 func (e *Engine) StopSearch() error {
 	if e.State() != EngineStateThinking && e.State() != EngineStatePondering {
@@ -306,6 +317,10 @@ func (e *Engine) handleLine(line ParsedLine) {
 	case "info":
 		info := line.Data.(AnalysisInfo)
 		info.EngineID = e.ID
+		e.mu.Lock()
+		info.AnalysisID = e.analysisID
+		info.PositionFEN = e.positionFEN
+		e.mu.Unlock()
 		select {
 		case e.infoCh <- info:
 		default:

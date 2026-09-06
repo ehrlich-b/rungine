@@ -1,9 +1,12 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte';
+  import { onMount, onDestroy, untrack } from 'svelte';
   import Board from './Board.svelte';
   import EvalGraph from './EvalGraph.svelte';
   import EvalBar from './EvalBar.svelte';
   import { STARTING_FEN, parseFEN, coordsToSquare, uciToArrow, whitePov, type Arrow } from '../lib/chess';
+  import { savePGN as saveFile } from '../lib/files';
+  import { openAnalysis } from '../lib/analysis';
+  import { navigate } from '../lib/router';
   import { on } from '../lib/wails';
   import { main } from '../../wailsjs/go/models';
 
@@ -13,12 +16,15 @@
     // When set, GameView subscribes to live tournament events for this
     // game and renders a per-engine analysis panel.
     tournamentId?: string;
+    isLive?: boolean;
+    initialPly?: number;
   };
 
-  let { detail, onClose, tournamentId }: Props = $props();
+  let { detail, onClose, tournamentId, isLive = false, initialPly }: Props = $props();
 
   type EngineInfo = {
     engine: string;
+    fen: string;
     depth: number;
     selDepth: number;
     nodes: number;
@@ -35,6 +41,11 @@
 
   // currentPly: 0 = starting position, 1..N = after Nth ply.
   let currentPly = $state(0);
+  let following = $state(true);
+  let boardWidth = $state(480);
+  let viewportHeight = $state(768);
+  let copyStatus = $state('');
+  let moveList: HTMLDivElement;
   let flipped = $state(false);
   let showArrows = $state(true);
 
@@ -42,8 +53,25 @@
   // Resets when the prop changes (different game opened); live events
   // subscribed in onMount append to it.
   let liveMoves = $state<main.MoveDetail[]>([]);
+  let loadedGame = '';
   $effect(() => {
-    liveMoves = [...detail.moves];
+    const moves = detail.moves ?? [];
+    const identity = `${tournamentId}/${detail.gameNumber}`;
+    untrack(() => {
+      if (loadedGame !== identity) {
+        loadedGame = identity;
+        liveMoves = [...moves];
+        following = initialPly === undefined;
+        currentPly = Math.min(moves.length, Math.max(0, initialPly ?? (isLive ? moves.length : 0)));
+        liveWhite = null; liveBlack = null;
+        return;
+      }
+      // Events can arrive while a snapshot is in flight. Never rewind the
+      // authoritative prefix with an older snapshot.
+      if (moves.length >= liveMoves.length) liveMoves = [...moves];
+      if (following && isLive) currentPly = liveMoves.length;
+      if (following && !isLive && currentPly > 0) currentPly = liveMoves.length;
+    });
   });
 
   let totalPlies = $derived(liveMoves.length);
@@ -52,11 +80,25 @@
   let currentMove = $derived(currentPly === 0 ? null : liveMoves[currentPly - 1] ?? null);
 
   function go(target: number) {
+    following = false;
     currentPly = Math.max(0, Math.min(totalPlies, target));
   }
 
+  function latest() {
+    currentPly = totalPlies;
+    following = true;
+  }
+
+  $effect(() => {
+    void currentPly;
+    if (moveList) requestAnimationFrame(() => {
+      const selected = moveList?.querySelector<HTMLElement>('.active');
+      if (selected) moveList.scrollTop = Math.max(0, selected.offsetTop - moveList.offsetTop - moveList.clientHeight / 2);
+    });
+  });
+
   function key(e: KeyboardEvent) {
-    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement || (e.target instanceof HTMLElement && e.target.isContentEditable)) return;
     if (e.key === 'ArrowLeft') {
       e.preventDefault();
       go(currentPly - 1);
@@ -68,7 +110,7 @@
       go(0);
     } else if (e.key === 'End') {
       e.preventDefault();
-      go(totalPlies);
+      latest();
     } else if (e.key === 'f' || e.key === 'F') {
       flipped = !flipped;
     } else if (e.key === 'Escape' && onClose) {
@@ -86,6 +128,7 @@
           if (p.gameNumber !== detail.gameNumber) return;
           const info: EngineInfo = {
             engine: p.engine ?? '',
+            fen: p.fen ?? '',
             depth: p.depth ?? 0,
             selDepth: p.selDepth ?? 0,
             nodes: p.nodes ?? 0,
@@ -102,7 +145,7 @@
           if (!p) return;
           if (p.tournamentId !== tournamentId) return;
           if (p.gameNumber !== detail.gameNumber) return;
-          if (typeof p.ply !== 'number' || p.ply <= liveMoves.length) return;
+          if (typeof p.ply !== 'number' || p.ply !== liveMoves.length + 1) return;
           const md = main.MoveDetail.createFrom({
             ply: p.ply,
             side: p.side ?? 'w',
@@ -116,9 +159,8 @@
             clockAfterMs: p.clockAfterMs ?? 0,
             check: p.check,
           });
-          const wasAtEnd = currentPly === liveMoves.length;
           liveMoves = [...liveMoves, md];
-          if (wasAtEnd) currentPly = liveMoves.length;
+          if (following) currentPly = liveMoves.length;
         }),
       );
     }
@@ -134,7 +176,8 @@
     return n.toString();
   }
 
-  function fmtScore(info: EngineInfo): string {
+  function fmtScore(info: EngineInfo, side: string): string {
+    info = { ...info, evalCp: info.evalCp === null ? null : whitePov(info.evalCp, side === 'black' ? 'b' : 'w'), evalMate: info.evalMate === null ? null : whitePov(info.evalMate, side === 'black' ? 'b' : 'w') };
     if (info.evalMate !== null) return info.evalMate > 0 ? `M${info.evalMate}` : `-M${-info.evalMate}`;
     if (info.evalCp !== null) {
       const cp = info.evalCp / 100;
@@ -174,27 +217,36 @@
     go(target);
   }
 
-  function copyPGN() {
-    if (detail.pgn) {
-      navigator.clipboard.writeText(detail.pgn);
-    }
+  async function copyPGN() {
+    try {
+      await navigator.clipboard.writeText(detail.pgn ?? '');
+      copyStatus = 'PGN copied';
+    } catch { copyStatus = 'Clipboard unavailable. Use Save PGN instead.'; }
+  }
+
+  async function savePGN() {
+    try {
+      const saved = await saveFile(detail.pgn ?? '', `rungine-${tournamentId ?? 'game'}-${detail.gameNumber}.pgn`);
+      copyStatus = saved ? 'PGN saved' : '';
+    } catch (e) { copyStatus = `Save failed: ${e}`; }
+  }
+
+  async function analyzePosition() {
+    try {
+      await openAnalysis({ title: `${detail.white} vs ${detail.black}`, fen: position,
+        source: tournamentId ? `${tournamentId}/${detail.gameNumber}/${currentPly}` : undefined });
+      navigate('analyze');
+    } catch (e) { copyStatus = `Analysis failed: ${e}`; }
   }
 
   function pairs(): { num: number; white: main.MoveDetail | null; black: main.MoveDetail | null }[] {
     const out: { num: number; white: main.MoveDetail | null; black: main.MoveDetail | null }[] = [];
-    let i = 0;
-    while (i < liveMoves.length) {
-      const w = liveMoves[i];
-      let b: main.MoveDetail | null = null;
-      const pair = { num: Math.floor(i / 2) + 1, white: w, black: null as main.MoveDetail | null };
-      if (i + 1 < liveMoves.length && liveMoves[i + 1].side === 'b') {
-        b = liveMoves[i + 1];
-        pair.black = b;
-        i += 2;
-      } else {
-        i += 1;
-      }
-      out.push(pair);
+    let num = Number(detail.startFen.split(' ')[5]) || 1;
+    for (const move of liveMoves) {
+      let pair = out[out.length - 1];
+      if (!pair || pair.num !== num) { pair = { num, white: null, black: null }; out.push(pair); }
+      if (move.side === 'b') { pair.black = move; num++; }
+      else pair.white = move;
     }
     return out;
   }
@@ -202,7 +254,7 @@
   let movePairs = $derived(pairs());
 
   function pvToArrow(info: EngineInfo | null, color: string): Arrow | null {
-    if (!info || !info.pv || info.pv.length === 0) return null;
+    if (!info || !info.pv || info.pv.length === 0 || (info.fen && info.fen !== position)) return null;
     return uciToArrow(info.pv[0], color);
   }
 
@@ -211,7 +263,7 @@
     // Only meaningful while the game is live: at the latest ply with no result yet.
     if (currentPly !== totalPlies) return [];
     if (detail.result && detail.result !== '*') return [];
-    const sideToMove = totalPlies % 2 === 0 ? 'w' : 'b';
+    const sideToMove = position.split(' ')[1] === 'b' ? 'b' : 'w';
     const info = sideToMove === 'w' ? liveWhite : liveBlack;
     const arrow = pvToArrow(info, 'var(--accent)');
     return arrow ? [arrow] : [];
@@ -257,21 +309,19 @@
   });
 </script>
 
+<svelte:window bind:innerHeight={viewportHeight} />
+
 <div class="game-view">
   <header class="head">
     <div class="title">
-      <button class="back" onclick={() => onClose?.()} title="Back (Esc)">←</button>
-      <span class="round muted">Round {detail.round}</span>
+      {#if onClose}<button class="back" onclick={() => onClose?.()} title="Back (Esc)">←</button>{/if}
+
       <span class="players">
         <strong>{detail.white}</strong>
-        {#if detail.whiteSha}
-          <span class="sha" title={detail.whiteSha}>#{detail.whiteSha.slice(0, 7)}</span>
-        {/if}
+
         <span class="muted">vs</span>
         <strong>{detail.black}</strong>
-        {#if detail.blackSha}
-          <span class="sha" title={detail.blackSha}>#{detail.blackSha.slice(0, 7)}</span>
-        {/if}
+
       </span>
       <span class="result">{detail.result || '*'}</span>
       {#if detail.reason}
@@ -279,10 +329,11 @@
       {/if}
     </div>
     <div class="actions">
+      <button onclick={analyzePosition}>Analyze position</button>
       <button onclick={() => (flipped = !flipped)} title="Flip board (F)">
         {flipped ? 'Unflip' : 'Flip'}
       </button>
-      {#if tournamentId}
+      {#if isLive}
         <button
           onclick={() => (showArrows = !showArrows)}
           class:active={showArrows}
@@ -291,16 +342,17 @@
         </button>
       {/if}
       {#if detail.pgn}
-        <button onclick={copyPGN}>Copy PGN</button>
+        <button onclick={copyPGN}>Copy PGN</button><button onclick={savePGN}>Save PGN</button>
       {/if}
     </div>
   </header>
 
+  {#if copyStatus}<p role="status">{copyStatus}</p>{/if}
   <div class="layout">
-    <div class="board-area">
+    <div class="board-area" bind:clientWidth={boardWidth}>
       <div class="board-and-eval">
         <EvalBar cp={barCp} mate={barMate} {flipped} />
-        <Board fen={position} {flipped} {lastMove} arrows={boardArrows} {checkSquare} size={56} />
+        <Board fen={position} {flipped} {lastMove} arrows={boardArrows} {checkSquare} size={Math.max(20, Math.min(64, (boardWidth - 50) / 8, (viewportHeight - 380) / 8))} />
       </div>
       <div class="nav">
         <button onclick={() => go(0)} title="Start (Home)">⏮</button>
@@ -312,8 +364,9 @@
           {/if}
         </span>
         <button onclick={() => go(currentPly + 1)} title="Next (→)">▶</button>
-        <button onclick={() => go(totalPlies)} title="End (End)">⏭</button>
+        <button onclick={latest} title="End (End)">⏭</button>
       </div>
+      {#if isLive}<div class="follow"><span class="subtle">{following ? 'Live' : 'Review'}</span><button class:primary={!following} onclick={latest} disabled={following}>Back to live</button></div>{/if}
       {#if totalPlies > 0}
         <input
           class="scrubber"
@@ -338,6 +391,54 @@
           {/if}
         </div>
       {/if}
+
+    </div>
+
+    <div class="right-rail">
+    <div class="move-list" bind:this={moveList}>
+      <div
+        class="move ply-zero"
+        class:active={currentPly === 0}
+        onclick={() => go(0)}
+        onkeydown={(e) => e.key === 'Enter' && go(0)}
+        role="button"
+        tabindex="0">
+        Starting position
+      </div>
+      {#each movePairs as p (p.num)}
+        <div class="move-row">
+          <span class="num muted">{p.num}.</span>
+          {#if p.white}
+            {@const idx = p.white.ply}
+            <button
+              class="move"
+              class:active={currentPly === idx}
+              onclick={() => moveClick(idx)}>
+              <span class="san">{p.white.san}</span>
+              {#if formatEval(p.white)}
+                <span class="me {evalColor(p.white)}">{formatEval(p.white)}</span>
+              {/if}
+            </button>
+          {/if}
+          {#if p.black}
+            {@const idx = p.black.ply}
+            <button
+              style:grid-column="3"
+              class="move"
+              class:active={currentPly === idx}
+              onclick={() => moveClick(idx)}>
+              <span class="san">{p.black.san}</span>
+              {#if formatEval(p.black)}
+                <span class="me {evalColor(p.black)}">{formatEval(p.black)}</span>
+              {/if}
+            </button>
+          {/if}
+        </div>
+      {/each}
+      {#if liveMoves.length === 0}
+        <p class="muted small">No moves recorded.</p>
+      {/if}
+    </div>
       {#if liveMoves.length > 0}
         <EvalGraph
           moves={liveMoves}
@@ -345,7 +446,7 @@
           onJump={(p) => go(p)}
           height={70} />
       {/if}
-      {#if liveWhite || liveBlack}
+      {#if isLive && following && (liveWhite || liveBlack)}
         <div class="engines-panel">
           {#each [{ side: 'white', info: liveWhite }, { side: 'black', info: liveBlack }] as engine (engine.side)}
             {@const info = engine.info}
@@ -353,7 +454,7 @@
               <div class="engine-card engine-{engine.side}">
                 <div class="engine-head">
                   <strong>{info.engine || engine.side}</strong>
-                  <span class="engine-eval">{fmtScore(info)}</span>
+                  <span class="engine-eval">{fmtScore(info, engine.side)}</span>
                 </div>
                 <div class="engine-stats muted small">
                   <span>d{info.depth}{info.selDepth ? `/${info.selDepth}` : ''}</span>
@@ -376,50 +477,6 @@
         </div>
       {/if}
     </div>
-
-    <div class="move-list">
-      <div
-        class="move ply-zero"
-        class:active={currentPly === 0}
-        onclick={() => go(0)}
-        onkeydown={(e) => e.key === 'Enter' && go(0)}
-        role="button"
-        tabindex="0">
-        Starting position
-      </div>
-      {#each movePairs as p (p.num)}
-        <div class="move-row">
-          <span class="num muted">{p.num}.</span>
-          {#if p.white}
-            {@const idx = (p.num - 1) * 2 + 1}
-            <button
-              class="move"
-              class:active={currentPly === idx}
-              onclick={() => moveClick(idx)}>
-              <span class="san">{p.white.san}</span>
-              {#if formatEval(p.white)}
-                <span class="me {evalColor(p.white)}">{formatEval(p.white)}</span>
-              {/if}
-            </button>
-          {/if}
-          {#if p.black}
-            {@const idx = (p.num - 1) * 2 + 2}
-            <button
-              class="move"
-              class:active={currentPly === idx}
-              onclick={() => moveClick(idx)}>
-              <span class="san">{p.black.san}</span>
-              {#if formatEval(p.black)}
-                <span class="me {evalColor(p.black)}">{formatEval(p.black)}</span>
-              {/if}
-            </button>
-          {/if}
-        </div>
-      {/each}
-      {#if liveMoves.length === 0}
-        <p class="muted small">No moves recorded.</p>
-      {/if}
-    </div>
   </div>
 </div>
 
@@ -439,6 +496,7 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-md);
+    flex-wrap: wrap;
   }
 
   .title {
@@ -458,9 +516,6 @@
     line-height: 1;
   }
 
-  .round {
-    font-size: 0.8rem;
-  }
 
   .players strong {
     color: var(--text-primary);
@@ -474,35 +529,32 @@
     font-size: 0.85rem;
   }
 
-  .sha {
-    font-family: ui-monospace, SFMono-Regular, monospace;
-    font-size: 0.7rem;
-    color: var(--text-muted);
-    background: var(--surface-2);
-    padding: 1px 5px;
-    border-radius: var(--radius-sm);
-    cursor: help;
-  }
 
   .actions {
     display: flex;
+    flex-wrap: wrap;
     gap: var(--space-xs);
   }
 
   .layout {
     display: grid;
-    grid-template-columns: auto minmax(220px, 1fr);
+    grid-template-columns: minmax(0, 1.4fr) minmax(240px, 1fr);
     gap: var(--space-lg);
     align-items: flex-start;
   }
 
-  @media (max-width: 900px) {
+  @media (max-width: 720px) {
     .layout {
       grid-template-columns: 1fr;
     }
   }
 
+  .follow { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+
+  .right-rail { min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+
   .board-area {
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: var(--space-sm);
@@ -603,7 +655,9 @@
   }
 
   .move-list {
-    max-height: 540px;
+    position: relative;
+    min-width: 0;
+    max-height: max(180px, calc(100vh - 400px));
     overflow-y: auto;
     background: var(--surface-2);
     border: 1px solid var(--border);

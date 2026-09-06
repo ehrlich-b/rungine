@@ -1,8 +1,8 @@
 <script lang="ts">
+  import Piece from './Piece.svelte';
   import {
     STARTING_FEN,
     parseFEN,
-    pieceGlyph,
     coordsToSquare,
     type Position,
     type Arrow,
@@ -21,6 +21,10 @@
     /** Square holding the king of the side currently in check, e.g. "e1". */
     checkSquare?: string | null;
     onSquareClick?: (square: string) => void;
+    /** Legal UCI moves for the current position. Used for targets and drag/drop. */
+    legalMoves?: string[];
+    selectedSquare?: string | null;
+    onMove?: (uci: string) => void;
   };
 
   let {
@@ -32,7 +36,65 @@
     arrows = [],
     checkSquare = null,
     onSquareClick,
+    legalMoves = [],
+    selectedSquare = null,
+    onMove,
   }: Props = $props();
+
+  let dragFrom = $state<string | null>(null);
+  let annotationStart = $state<string | null>(null);
+  let userArrows = $state<Arrow[]>([]);
+  let userCircles = $state<string[]>([]);
+  let annotationFen = '';
+
+  $effect(() => {
+    if (annotationFen && annotationFen !== fen) { userArrows = []; userCircles = []; }
+    annotationFen = fen;
+  });
+
+  function targetMove(from: string, to: string): string | null {
+    const candidates = legalMoves.filter((m) => m.slice(0, 2) === from && m.slice(2, 4) === to);
+    if (candidates.length === 0) return null;
+    return candidates.length > 1 && candidates.some((m) => m.length === 5) ? `${from}${to}` : candidates[0];
+  }
+
+  function dropOn(event: DragEvent, square: string) {
+    event.preventDefault();
+    const from = dragFrom ?? event.dataTransfer?.getData('text/plain') ?? '';
+    const move = targetMove(from, square);
+    dragFrom = null;
+    if (move) onMove?.(move);
+  }
+
+  function legalTarget(square: string): boolean {
+    return !!selectedSquare && legalMoves.some((m) => m.slice(0, 2) === selectedSquare && m.slice(2, 4) === square);
+  }
+
+  function pointerSquare(event: PointerEvent): string | null {
+    const grid = event.currentTarget as HTMLElement;
+    const rect = grid.getBoundingClientRect();
+    const col = Math.floor((event.clientX - rect.left) / size), row = Math.floor((event.clientY - rect.top) / size);
+    if (col < 0 || col > 7 || row < 0 || row > 7) return null;
+    const file = flipped ? 7-col : col, boardRank = flipped ? 7-row : row;
+    return coordsToSquare(file, boardRank);
+  }
+
+  function annotationDown(event: PointerEvent) {
+    if (event.button !== 2) return;
+    event.preventDefault(); annotationStart = pointerSquare(event);
+  }
+
+  function annotationUp(event: PointerEvent) {
+    if (event.button !== 2 || !annotationStart) return;
+    event.preventDefault();
+    const from = annotationStart, to = pointerSquare(event); annotationStart = null;
+    if (!to) return;
+    if (from === to) userCircles = userCircles.includes(to) ? userCircles.filter((sq)=>sq!==to) : [...userCircles,to];
+    else {
+      const exists = userArrows.some((arrow)=>arrow.from===from&&arrow.to===to);
+      userArrows = exists ? userArrows.filter((arrow)=>arrow.from!==from||arrow.to!==to) : [...userArrows,{from,to,color:'rgba(245,158,11,.82)',weight:.85}];
+    }
+  }
 
   let position = $derived<Position | null>(safeParse(fen));
   let parseError = $derived<string | null>(parseErr(fen));
@@ -87,9 +149,9 @@
 
   type Geom = { x1: number; y1: number; x2: number; y2: number; color: string; weight: number };
 
-  function arrowGeometry(): Geom[] {
+  function arrowGeometry(input: Arrow[] = arrows): Geom[] {
     const out: Geom[] = [];
-    for (const a of arrows ?? []) {
+    for (const a of input ?? []) {
       const from = squareCenter(a.from);
       const to = squareCenter(a.to);
       if (!from || !to) continue;
@@ -109,7 +171,8 @@
     return out;
   }
 
-  let arrowGeom = $derived(arrowGeometry());
+  let arrowGeom = $derived(arrowGeometry([...arrows,...userArrows]));
+  let circleGeom = $derived(userCircles.map((sq)=>squareCenter(sq)).filter((center): center is {x:number;y:number}=>!!center));
   let overlaySize = $derived(size * 8);
   let arrowStroke = $derived(Math.max(3, size * 0.12));
   let arrowHead = $derived(arrowStroke * 2.6);
@@ -167,7 +230,7 @@
     style:--size="{size}px"
     style:width="{size * 8 + (showCoords ? 18 : 0)}px"
     class:with-coords={showCoords}>
-    <div class="grid">
+    <div class="grid" role="group" aria-label="Chess board" onpointerdown={annotationDown} onpointerup={annotationUp} oncontextmenu={(event)=>event.preventDefault()}>
       {#each rankOrder as r (r)}
         {#each fileOrder as f (f)}
           {@const sq = coordsToSquare(f, r)}
@@ -175,6 +238,8 @@
           {@const light = isLight(f, r)}
           {@const isHighlighted = highlights.has(sq)}
           {@const isCheck = checkSquare === sq}
+          {@const isSelected = selectedSquare === sq}
+          {@const isTarget = legalTarget(sq)}
           {@const offset = moveOffset(sq)}
           <button
             type="button"
@@ -183,16 +248,30 @@
             class:dark={!light}
             class:highlight={isHighlighted}
             class:check={isCheck}
+            class:selected={isSelected}
+            class:legal-target={isTarget}
             data-square={sq}
-            tabindex={onSquareClick ? 0 : -1}
-            disabled={!onSquareClick}
-            onclick={() => onSquareClick?.(sq)}>
+            tabindex={onSquareClick || onMove ? 0 : -1}
+            disabled={!onSquareClick && !onMove}
+            onclick={() => onSquareClick?.(sq)}
+            ondragover={(e) => { if (dragFrom && targetMove(dragFrom, sq)) e.preventDefault(); }}
+            ondrop={(e) => dropOn(e, sq)}>
             {#if piece}
               <span
+                role="img"
+                aria-label={piece}
                 class="piece"
                 class:white={piece === piece.toUpperCase()}
+                class:draggable={!!onMove}
+                draggable={!!onMove}
+                ondragstart={(e) => {
+                  dragFrom = sq;
+                  e.dataTransfer?.setData('text/plain', sq);
+                  if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+                }}
+                ondragend={() => { dragFrom = null; }}
                 use:slideIn={offset}>
-                {pieceGlyph(piece)}
+                <Piece {piece} />
               </span>
             {/if}
             {#if showCoords && f === fileOrder[0]}
@@ -240,14 +319,19 @@
           {/each}
         </svg>
       {/if}
+      {#if circleGeom.length > 0}
+        <svg class="arrows" viewBox="0 0 {overlaySize} {overlaySize}" width={overlaySize} height={overlaySize} aria-hidden="true">
+          {#each circleGeom as center}<circle cx={center.x} cy={center.y} r={size*.38} fill="none" stroke="rgba(245,158,11,.82)" stroke-width={Math.max(3,size*.075)} />{/each}
+        </svg>
+      {/if}
     </div>
   </div>
 {/if}
 
 <style>
   .board {
-    --light: #ebecd0;
-    --dark: #779556;
+    --light: #e6dfcf;
+    --dark: #77908a;
     --highlight: rgba(255, 230, 100, 0.5);
     --piece-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
     display: inline-block;
@@ -319,14 +403,46 @@
     pointer-events: none;
   }
 
+  .square.selected::after {
+    content: '';
+    position: absolute;
+    inset: 3px;
+    border: 3px solid color-mix(in srgb, var(--accent) 80%, white);
+    border-radius: 4px;
+    pointer-events: none;
+  }
+
+  .square.legal-target::after {
+    content: '';
+    position: absolute;
+    width: 24%;
+    height: 24%;
+    border-radius: 50%;
+    background: rgba(18, 24, 32, 0.32);
+    pointer-events: none;
+  }
+
+  .square.legal-target:has(.piece)::after {
+    width: 78%;
+    height: 78%;
+    background: transparent;
+    border: 4px solid rgba(18, 24, 32, 0.32);
+  }
+
   .piece {
-    font-size: calc(var(--size) * 0.78);
+    width: calc(var(--size) * 0.90);
+    height: calc(var(--size) * 0.90);
     line-height: 1;
     user-select: none;
     -webkit-user-select: none;
     text-shadow: var(--piece-shadow);
     color: #1a1a1a;
     pointer-events: none;
+  }
+
+  .piece.draggable {
+    pointer-events: auto;
+    cursor: grab;
   }
 
   .piece.white {

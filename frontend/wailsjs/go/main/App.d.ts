@@ -6,9 +6,15 @@ import {uci} from '../models';
 
 export function AddCustomEngine(arg1:string,arg2:string):Promise<registry.InstalledEngine>;
 
+export function AnalysisMovesToSAN(arg1:string,arg2:Array<string>):Promise<Array<string>>;
+
+export function ApplyAnalysisMove(arg1:string,arg2:Array<string>,arg3:string):Promise<main.AnalysisMoveResult>;
+
 export function ApplyEngineProfile(arg1:string,arg2:string):Promise<Record<string, string>>;
 
 export function DeleteTournament(arg1:string):Promise<void>;
+
+export function GetAnalysisPosition(arg1:string,arg2:Array<string>):Promise<main.AnalysisMoveResult>;
 
 export function GetCPUFeatures():Promise<string>;
 
@@ -21,6 +27,8 @@ export function GetGameDetail(arg1:string,arg2:number):Promise<main.GameDetail>;
 export function GetTournament(arg1:string):Promise<main.TournamentSummary>;
 
 export function GetTournamentPGN(arg1:string):Promise<string>;
+
+export function ImportAnalysisPGN(arg1:string):Promise<main.AnalysisImportResult>;
 
 export function InstallEngine(arg1:string):Promise<void>;
 
@@ -39,6 +47,8 @@ export function LiveGames(arg1:string):Promise<Array<main.LiveGameSnapshot>>;
 export function PickEngineBinary():Promise<string>;
 
 export function RegisterEngine(arg1:string,arg2:string):Promise<void>;
+
+export function SavePGN(arg1:string,arg2:string):Promise<boolean>;
 
 export function SetAnalysisThrottle(arg1:number):Promise<void>;
 

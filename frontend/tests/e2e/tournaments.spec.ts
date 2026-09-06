@@ -5,9 +5,13 @@ const twoEngines = [
   makeInstalled({ ID: 'sf-b', Name: 'SF-B' }),
 ];
 
+async function openAdvanced(page: any) {
+  await page.locator('details.advanced summary').click();
+}
+
 test('shows empty state with link to engines page when no engines installed', async ({ page }) => {
   await setupMock(page, { installed: [] });
-  await page.goto('/');
+  await page.goto('/#/tournaments');
 
   await expect(page.getByText('Install an engine to begin')).toBeVisible();
   await page.getByRole('button', { name: 'Go to Engines' }).click();
@@ -18,7 +22,7 @@ test('one installed engine can play itself by adding two slots', async ({ page }
   await setupMock(page, {
     installed: [makeInstalled({ ID: 'sf-a', Name: 'SF-A' })],
   });
-  await page.goto('/');
+  await page.goto('/#/tournaments');
 
   await page.getByRole('button', { name: /\+\s*SF-A/ }).click();
   await page.getByRole('button', { name: /\+\s*SF-A/ }).click();
@@ -37,10 +41,12 @@ test('one installed engine can play itself by adding two slots', async ({ page }
 
 test('setup form submits a tournament spec to the backend', async ({ page }) => {
   await setupMock(page, { installed: twoEngines });
-  await page.goto('/');
+  await page.goto('/#/tournaments');
 
   await page.getByRole('button', { name: /\+\s*SF-A/ }).click();
   await page.getByRole('button', { name: /\+\s*SF-B/ }).click();
+
+  await openAdvanced(page);
 
   await page.getByLabel('Games').fill('6');
   await page.getByLabel('Movetime (ms)').fill('150');
@@ -64,7 +70,7 @@ test('changing format to gauntlet allows three engines', async ({ page }) => {
   await setupMock(page, {
     installed: [...twoEngines, makeInstalled({ ID: 'sf-c', Name: 'SF-C' })],
   });
-  await page.goto('/');
+  await page.goto('/#/tournaments');
 
   await page.getByRole('button', { name: /\+\s*SF-A/ }).click();
   await page.getByRole('button', { name: /\+\s*SF-B/ }).click();
@@ -82,7 +88,7 @@ test('match format requires exactly two engines', async ({ page }) => {
   await setupMock(page, {
     installed: [...twoEngines, makeInstalled({ ID: 'sf-c', Name: 'SF-C' })],
   });
-  await page.goto('/');
+  await page.goto('/#/tournaments');
 
   await page.getByRole('button', { name: /\+\s*SF-A/ }).click();
   await page.getByRole('button', { name: /\+\s*SF-B/ }).click();
@@ -96,7 +102,7 @@ test('per-slot UCI option overrides are sent to the backend', async ({ page }) =
   await setupMock(page, {
     installed: [makeInstalled({ ID: 'sf-a', Name: 'SF-A' })],
   });
-  await page.goto('/');
+  await page.goto('/#/tournaments');
 
   await page.getByRole('button', { name: /\+\s*SF-A/ }).click();
   await page.getByRole('button', { name: /\+\s*SF-A/ }).click();
@@ -115,10 +121,11 @@ test('per-slot UCI option overrides are sent to the backend', async ({ page }) =
 
 test('adjudication defaults are sent in the tournament spec', async ({ page }) => {
   await setupMock(page, { installed: twoEngines });
-  await page.goto('/');
+  await page.goto('/#/tournaments');
 
   await page.getByRole('button', { name: /\+\s*SF-A/ }).click();
   await page.getByRole('button', { name: /\+\s*SF-B/ }).click();
+  await openAdvanced(page);
   await page.getByRole('button', { name: 'Start tournament' }).click();
 
   const calls = await page.evaluate(() => window.__rungineMock.state.startTournamentCalls);
@@ -133,10 +140,12 @@ test('adjudication defaults are sent in the tournament spec', async ({ page }) =
 
 test('unchecking adjudication boxes sends backend "off" sentinels', async ({ page }) => {
   await setupMock(page, { installed: twoEngines });
-  await page.goto('/');
+  await page.goto('/#/tournaments');
 
   await page.getByRole('button', { name: /\+\s*SF-A/ }).click();
   await page.getByRole('button', { name: /\+\s*SF-B/ }).click();
+
+  await openAdvanced(page);
 
   await page.getByLabel('Resign when losing').uncheck();
   await page.getByLabel('Adjudicate quiet draws').uncheck();
@@ -153,10 +162,12 @@ test('unchecking adjudication boxes sends backend "off" sentinels', async ({ pag
 
 test('custom adjudication thresholds round-trip through the form', async ({ page }) => {
   await setupMock(page, { installed: twoEngines });
-  await page.goto('/');
+  await page.goto('/#/tournaments');
 
   await page.getByRole('button', { name: /\+\s*SF-A/ }).click();
   await page.getByRole('button', { name: /\+\s*SF-B/ }).click();
+
+  await openAdvanced(page);
 
   await page.getByLabel('Resign threshold (cp)').fill('600');
   await page.getByLabel('Resign consecutive moves').fill('6');
@@ -178,7 +189,7 @@ test('custom adjudication thresholds round-trip through the form', async ({ page
 
 test('starting a tournament shows a running dashboard with progress', async ({ page }) => {
   await setupMock(page, { installed: twoEngines });
-  await page.goto('/');
+  await page.goto('/#/tournaments');
 
   await page.getByRole('button', { name: /\+\s*SF-A/ }).click();
   await page.getByRole('button', { name: /\+\s*SF-B/ }).click();
@@ -192,12 +203,13 @@ test('starting a tournament shows a running dashboard with progress', async ({ p
 
 test('live games grid populates from gameStart and move events', async ({ page }) => {
   await setupMock(page, { installed: twoEngines });
-  await page.goto('/');
+  await page.goto('/#/tournaments');
 
   await page.getByRole('button', { name: /\+\s*SF-A/ }).click();
   await page.getByRole('button', { name: /\+\s*SF-B/ }).click();
   await page.getByRole('button', { name: 'Start tournament' }).click();
   await expect(page.getByText('Tournament t1')).toBeVisible();
+  await expect(page.getByText('Waiting for the next game')).toBeVisible();
 
   // Fire a gameStart event.
   await page.evaluate(() => {
@@ -254,7 +266,7 @@ test('live games grid backfills from snapshot without a gameStart event', async 
       },
     ],
   });
-  await page.goto('/');
+  await page.goto('/#/tournaments');
 
   await page.getByRole('button', { name: /\+\s*SF-A/ }).click();
   await page.getByRole('button', { name: /\+\s*SF-B/ }).click();
@@ -271,7 +283,7 @@ test('live games grid backfills from snapshot without a gameStart event', async 
 
 test('stop button cancels the running tournament', async ({ page }) => {
   await setupMock(page, { installed: twoEngines });
-  await page.goto('/');
+  await page.goto('/#/tournaments');
 
   await page.getByRole('button', { name: /\+\s*SF-A/ }).click();
   await page.getByRole('button', { name: /\+\s*SF-B/ }).click();
@@ -289,7 +301,7 @@ test('stop button cancels the running tournament', async ({ page }) => {
 
 test('completed games appear in the standings table', async ({ page }) => {
   await setupMock(page, { installed: twoEngines });
-  await page.goto('/');
+  await page.goto('/#/tournaments');
 
   await page.getByRole('button', { name: /\+\s*SF-A/ }).click();
   await page.getByRole('button', { name: /\+\s*SF-B/ }).click();
@@ -321,4 +333,96 @@ test('completed games appear in the standings table', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Standings' })).toBeVisible();
   await expect(page.locator('.standings tbody tr').first()).toContainText('SF-A');
   await expect(page.locator('.standings tbody tr').first()).toContainText('+100');
+});
+
+test('resumes a running tournament in a dedicated current view', async ({ page }) => {
+  await setupMock(page, {
+    installed: twoEngines,
+    tournaments: [{
+      id: 'saved-run',
+      spec: { format: 'match', engines: [{ id: 'sf-a', name: 'SF-A' }, { id: 'sf-b', name: 'SF-B' }], games: 4 },
+      status: 'running', startedAt: new Date().toISOString(), gamesTotal: 4, gamesPlayed: 1,
+      outcomes: [], standings: [], crosstable: { players: [], cells: [] },
+    }],
+  });
+  await page.goto('/#/tournaments');
+
+  await expect(page.getByText('Tournament saved-run')).toBeVisible();
+  await expect(page.locator('form.setup')).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Current' })).toHaveClass(/active/);
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await expect(page.locator('form.setup')).toBeVisible();
+});
+
+test('history exposes saved records, rerun, and native PGN export', async ({ page }) => {
+  await setupMock(page, {
+    installed: twoEngines,
+    tournaments: [{
+      id: 'finished-1',
+      spec: { format: 'match', engines: [{ id: 'sf-a', name: 'SF-A' }, { id: 'sf-b', name: 'SF-B' }], games: 1, timeControlMs: 200 },
+      status: 'done', startedAt: new Date().toISOString(), finishedAt: new Date().toISOString(), gamesTotal: 1, gamesPlayed: 1,
+      outcomes: [{ gameNumber: 1, round: '1', white: 'SF-A', black: 'SF-B', outcome: '1-0', reason: 'checkmate', plies: 30 }],
+      standings: [], crosstable: { players: [], cells: [] },
+    }],
+  });
+  await page.goto('/#/tournaments');
+  await page.getByRole('button', { name: 'History' }).click();
+
+  await expect(page.getByText('All tournaments')).toBeVisible();
+  await page.getByRole('button', { name: 'PGN' }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__savedPGN?.filename)).toBe('finished-1.pgn');
+  await page.getByRole('button', { name: 'Re-run' }).click();
+  await expect(page.locator('form.setup')).toBeVisible();
+  await expect(page.getByText('Tournament slots (2)')).toBeVisible();
+});
+
+test('opened live game reconciles missed moves and its final result', async ({ page }) => {
+  const startFen = 'rn1qkbnr/pppbpppp/8/3p4/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+  await setupMock(page, {
+    installed: twoEngines,
+    liveGames: [{ gameNumber: 1, white: 'SF-A', black: 'SF-B', fen: startFen, ply: 0, sideToMove: 'w' }],
+    gameDetails: { 't1/1': { gameNumber: 1, round: '1', white: 'SF-A', black: 'SF-B', result: '*', startFen, pgn: '', moves: [] } },
+  });
+  await page.goto('/#/tournaments');
+  await page.getByRole('button', { name: /\+\s*SF-A/ }).click();
+  await page.getByRole('button', { name: /\+\s*SF-B/ }).click();
+  await page.getByRole('button', { name: 'Start tournament' }).click();
+  await page.locator('.tile .tile-head').click();
+
+  await page.evaluate(() => {
+    window.__rungineMock.state.gameDetails['t1/1'].moves.push({
+      ply: 1, side: 'w', uci: 'e2e4', san: 'e4',
+      fen: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1',
+      elapsedMs: 100, clockAfterMs: 0,
+    });
+  });
+  await expect(page.getByText('e4', { exact: true })).toBeVisible({ timeout: 3000 });
+
+  await page.evaluate(() => {
+    const t = window.__rungineMock.state.tournaments[0];
+    t.status = 'done'; t.gamesPlayed = 1;
+    t.outcomes = [{ gameNumber: 1, round: '1', white: 'SF-A', black: 'SF-B', outcome: '1-0', reason: 'checkmate', plies: 1 }];
+    Object.assign(window.__rungineMock.state.gameDetails['t1/1'], { result: '1-0', reason: 'checkmate', pgn: '[Result "1-0"]\n\n1. e4 1-0' });
+    window.__rungineMock.fire('tournament:done', { tournamentId: 't1', status: 'done' });
+  });
+  await expect(page.locator('.game-view .result')).toHaveText('1-0');
+  await page.getByRole('button', { name: 'Save PGN' }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__savedPGN?.content)).toContain('1. e4 1-0');
+});
+
+test('rapid game selection cannot display a stale detail response', async ({ page }) => {
+  const outcomes = [1, 2].map(n => ({ gameNumber: n, round: String(n), white: `White ${n}`, black: `Black ${n}`, outcome: '1/2-1/2', reason: 'draw', plies: 0 }));
+  await setupMock(page, { installed: twoEngines, tournaments: [{ id: 't1', spec: { format: 'match', engines: [], games: 2 }, status: 'done', startedAt: new Date().toISOString(), gamesTotal: 2, gamesPlayed: 2, outcomes, standings: [], crosstable: { players: [], cells: [] } }] });
+  await page.goto('/#/tournaments');
+  await page.getByRole('button', { name: 'Current' }).click();
+  await page.evaluate(() => {
+    const app = (window as any).go.main.App;
+    app.GetGameDetail = (_id: string, n: number) => new Promise(resolve => setTimeout(() => resolve({ gameNumber: n, round: String(n), white: `White ${n}`, black: `Black ${n}`, result: '1/2-1/2', startFen: '', moves: [] }), n === 1 ? 250 : 10));
+  });
+  const rows = page.locator('.game');
+  await rows.nth(1).click();
+  await rows.nth(0).click();
+  await expect(page.locator('.game-view .players')).toContainText('White 2');
+  await page.waitForTimeout(300);
+  await expect(page.locator('.game-view .players')).toContainText('White 2');
 });

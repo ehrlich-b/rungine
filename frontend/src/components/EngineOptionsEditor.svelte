@@ -144,15 +144,14 @@
         {@const overridden = isOverridden(def)}
         <div class="opt" class:on={overridden}>
           <div class="opt-head">
-            <strong>{def.name}</strong>
+            <strong title={def.description}>{def.name}</strong>
             <span class="muted small">{def.type}</span>
           </div>
-          {#if def.description}
-            <p class="desc muted">{def.description}</p>
-          {/if}
+
           <div class="opt-input">
             {#if def.type === 'spin'}
               <input
+                aria-label={def.name}
                 type="number"
                 value={v}
                 min={def.min}
@@ -162,6 +161,7 @@
             {:else if def.type === 'check'}
               <label class="check">
                 <input
+                  aria-label={def.name}
                   type="checkbox"
                   checked={v === 'true'}
                   onchange={(e) =>
@@ -173,6 +173,7 @@
               </label>
             {:else if def.type === 'combo' && def.vars && def.vars.length > 0}
               <select
+                aria-label={def.name}
                 value={v}
                 onchange={(e) =>
                   setValue(def.name, (e.currentTarget as HTMLSelectElement).value)}>
@@ -184,6 +185,7 @@
               <span class="muted small">button (no value)</span>
             {:else}
               <input
+                aria-label={def.name}
                 type="text"
                 value={v}
                 oninput={(e) =>
@@ -270,11 +272,6 @@
     align-items: baseline;
   }
 
-  .desc {
-    margin: 0;
-    font-size: 0.8rem;
-    line-height: 1.3;
-  }
 
   .opt-input {
     margin-top: 4px;

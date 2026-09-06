@@ -224,15 +224,18 @@ func (m *Manager) LoadFromEmbed(data []byte) error {
 
 // InstallDir returns the installation directory for engines.
 func InstallDir() (string, error) {
-	home, err := os.UserHomeDir()
+	root, err := ConfigDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".rungine", "engines"), nil
+	return filepath.Join(root, "engines"), nil
 }
 
 // ConfigDir returns the config directory.
 func ConfigDir() (string, error) {
+	if root := os.Getenv("RUNGINE_DATA_DIR"); root != "" {
+		return filepath.Abs(root)
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err

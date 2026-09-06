@@ -40,15 +40,15 @@ type TournamentSpec struct {
 	TcIncrementMs int                   `json:"tcIncrementMs"`
 	// StartFEN, if non-empty, sets the starting position for every game.
 	// Use to force unbalanced openings (Chess960-style FENs work too).
-	StartFEN      string                `json:"startFen"`
-	Event         string                `json:"event"`
-	PairMode      bool                  `json:"pairMode"`
-	MaxPlies      int                   `json:"maxPlies"`
-	ResignScore   int                   `json:"resignScore"`
-	ResignMoves   int                   `json:"resignMoves"`
-	DrawScore     int                   `json:"drawScore"`
-	DrawMoves     int                   `json:"drawMoves"`
-	DrawMinPly    int                   `json:"drawMinPly"`
+	StartFEN    string `json:"startFen"`
+	Event       string `json:"event"`
+	PairMode    bool   `json:"pairMode"`
+	MaxPlies    int    `json:"maxPlies"`
+	ResignScore int    `json:"resignScore"`
+	ResignMoves int    `json:"resignMoves"`
+	DrawScore   int    `json:"drawScore"`
+	DrawMoves   int    `json:"drawMoves"`
+	DrawMinPly  int    `json:"drawMinPly"`
 
 	// SPRT (match format only). Both Alpha and Beta must be > 0 to enable.
 	// The first engine in Engines is treated as the candidate.
@@ -143,8 +143,8 @@ type CrosstableCell struct {
 // Players is the row/column order. Cells[i][j] is i's record against j;
 // Cells[i][i] is the empty diagonal cell.
 type CrosstableData struct {
-	Players []string             `json:"players"`
-	Cells   [][]CrosstableCell   `json:"cells"`
+	Players []string           `json:"players"`
+	Cells   [][]CrosstableCell `json:"cells"`
 }
 
 // TournamentSummary is the snapshot of a tournament's current state.
@@ -353,6 +353,7 @@ type TournamentManager struct {
 	installer *registry.Installer
 	db        *database.DB
 	ctx       context.Context
+	wg        sync.WaitGroup
 }
 
 func newTournamentManager(installer *registry.Installer, db *database.DB) *TournamentManager {
@@ -401,10 +402,17 @@ func (m *TournamentManager) resolveEngines(specs []TournamentEngineRef) ([]tourn
 		if name == "" {
 			name = eng.Name
 		}
+		opts := make(map[string]string, len(eng.OptionValues)+len(ref.Options))
+		for k, v := range eng.OptionValues {
+			opts[k] = v
+		}
+		for k, v := range ref.Options {
+			opts[k] = v
+		}
 		out = append(out, tournament.EngineSpec{
 			Name:       name,
 			BinaryPath: eng.BinaryPath,
-			Options:    ref.Options,
+			Options:    opts,
 		})
 	}
 	return out, nil
@@ -569,6 +577,9 @@ func (m *TournamentManager) Start(spec TournamentSpec) (string, error) {
 		OnGameComplete: func(o tournament.GameOutcome) {
 			run.mu.Lock()
 			run.outcomes = append(run.outcomes, o)
+			if o.Err != nil && !errors.Is(o.Err, context.Canceled) {
+				run.errStr = o.Err.Error()
+			}
 			delete(run.live, o.Pairing.GameNumber)
 			run.mu.Unlock()
 			if err := m.persistGame(id, o); err != nil {
@@ -610,6 +621,15 @@ func (m *TournamentManager) Start(spec TournamentSpec) (string, error) {
 			m.emit("tournament:move", payload)
 		},
 		OnGameInfo: func(p tournament.Pairing, side string, info uci.AnalysisInfo) {
+			positionFEN := p.StartFEN
+			run.mu.Lock()
+			if live := run.live[p.GameNumber]; live != nil && live.latestFEN != "" {
+				positionFEN = live.latestFEN
+			}
+			run.mu.Unlock()
+			if positionFEN == "" {
+				positionFEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+			}
 			engineName := p.White.Name
 			if side == "b" {
 				engineName = p.Black.Name
@@ -619,6 +639,7 @@ func (m *TournamentManager) Start(spec TournamentSpec) (string, error) {
 				"gameNumber":   p.GameNumber,
 				"side":         side,
 				"engine":       engineName,
+				"fen":          positionFEN,
 				"depth":        info.Depth,
 				"selDepth":     info.SelDepth,
 				"nodes":        info.Nodes,
@@ -684,7 +705,9 @@ func (m *TournamentManager) Start(spec TournamentSpec) (string, error) {
 		return "", err
 	}
 
+	m.wg.Add(1)
 	go func() {
+		defer m.wg.Done()
 		_ = sch.Run(runCtx, pairings)
 		run.mu.Lock()
 		now := time.Now()
@@ -751,8 +774,22 @@ func (m *TournamentManager) Stop(id string) error {
 	if !ok {
 		return fmt.Errorf("tournament not found: %s", id)
 	}
-	run.cancel()
+	if run.cancel != nil {
+		run.cancel()
+	}
 	return nil
+}
+
+// Shutdown cancels games and waits for engine cleanup and final persistence.
+func (m *TournamentManager) Shutdown() {
+	m.mu.Lock()
+	for _, run := range m.runs {
+		if run.cancel != nil {
+			run.cancel()
+		}
+	}
+	m.mu.Unlock()
+	m.wg.Wait()
 }
 
 // Get returns a snapshot of one tournament.

@@ -33,6 +33,8 @@
   let { tournamentId, onSelectGame }: Props = $props();
 
   let games = $state<Record<number, LiveGame>>({});
+  let loading = $state(false);
+  let loadError = $state('');
   // Bumped on a 200ms interval to force clock displays to re-render.
   let now = $state(Date.now());
   let unsubs: Array<() => void> = [];
@@ -61,6 +63,18 @@
     };
   }
 
+  function mergeSnapshot(snapshot: LiveGame, eventState: LiveGame | undefined): LiveGame {
+    if (!eventState) return snapshot;
+    const newer = eventState.ply >= snapshot.ply ? eventState : snapshot;
+    const other = newer === eventState ? snapshot : eventState;
+    return {
+      ...other,
+      ...newer,
+      white: newer.white === 'White' ? other.white : newer.white,
+      black: newer.black === 'Black' ? other.black : newer.black,
+    };
+  }
+
   $effect(() => {
     // Reset when the tournament changes, then backfill currently-running
     // games. gameStart events fire before this view subscribes, so without
@@ -68,17 +82,26 @@
     // whole game.
     const tid = tournamentId;
     reset();
+    loadError = '';
     if (!tid) return;
+    loading = true;
     let cancelled = false;
     App.LiveGames(tid)
       .then((snap) => {
         if (cancelled || tid !== tournamentId) return;
         const seeded: Record<number, LiveGame> = {};
-        for (const s of snap ?? []) seeded[s.gameNumber] = snapshotToLiveGame(s);
-        // Live events received in the meantime are fresher; keep them.
-        games = { ...seeded, ...games };
+        for (const s of snap ?? []) {
+          const snapshot = snapshotToLiveGame(s);
+          seeded[s.gameNumber] = mergeSnapshot(snapshot, games[s.gameNumber]);
+        }
+        games = { ...games, ...seeded };
+        loading = false;
       })
-      .catch(() => {});
+      .catch((e) => {
+        if (cancelled || tid !== tournamentId) return;
+        loading = false;
+        loadError = `Could not load live games: ${e}`;
+      });
     return () => {
       cancelled = true;
     };
@@ -87,31 +110,38 @@
   unsubs.push(
     on<any>('tournament:gameStart', (p) => {
       if (!p || p.tournamentId !== tournamentId) return;
+      const existing = games[p.gameNumber];
       games = {
         ...games,
         [p.gameNumber]: {
+          ...(existing ?? {}),
           gameNumber: p.gameNumber,
           white: p.white,
           black: p.black,
-          fen: STARTING_FEN,
-          ply: 0,
-          lastMove: null,
-          lastSan: null,
-          evalCp: null,
-          evalMate: null,
+          fen: existing?.fen ?? STARTING_FEN,
+          ply: existing?.ply ?? 0,
+          lastMove: existing?.lastMove ?? null,
+          lastSan: existing?.lastSan ?? null,
+          evalCp: existing?.evalCp ?? null,
+          evalMate: existing?.evalMate ?? null,
           done: false,
           result: '*',
-          whiteMs: null,
-          blackMs: null,
-          sideToMove: 'w',
-          lastTickEpoch: Date.now(),
+          whiteMs: existing?.whiteMs ?? null,
+          blackMs: existing?.blackMs ?? null,
+          sideToMove: existing?.sideToMove ?? 'w',
+          lastTickEpoch: existing?.lastTickEpoch ?? Date.now(),
         },
       };
     }),
     on<any>('tournament:move', (p) => {
       if (!p || p.tournamentId !== tournamentId) return;
-      const existing = games[p.gameNumber];
-      if (!existing) return;
+      const existing = games[p.gameNumber] ?? {
+        gameNumber: p.gameNumber,
+        white: p.white ?? 'White', black: p.black ?? 'Black', fen: STARTING_FEN,
+        ply: 0, lastMove: null, lastSan: null, evalCp: null, evalMate: null,
+        done: false, result: '*', whiteMs: null, blackMs: null,
+        sideToMove: 'w' as const, lastTickEpoch: Date.now(),
+      };
       // p.side is the side that just moved ("w"/"b"); clockAfterMs is its remaining time.
       const clock = typeof p.clockAfterMs === 'number' && p.clockAfterMs > 0 ? p.clockAfterMs : null;
       const movedSide: 'w' | 'b' = p.side === 'b' ? 'b' : 'w';
@@ -206,13 +236,20 @@
   let active = $derived(activeGames());
 </script>
 
-{#if active.length > 0}
+{#if loading && active.length === 0}
+  <div class="live-state" role="status">Loading live games…</div>
+{:else if loadError}
+  <div class="live-state error" role="alert">{loadError}</div>
+{:else if active.length > 0}
   <h3>Live games ({active.length})</h3>
   <div class="grid">
     {#each active as g (g.gameNumber)}
-      <button
+      <div
         class="tile"
-        onclick={() => onSelectGame?.(g.gameNumber)}>
+        role="button"
+        tabindex="0"
+        onclick={() => onSelectGame?.(g.gameNumber)}
+        onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelectGame?.(g.gameNumber); } }}>
         <div class="tile-head">
           <span class="num muted">#{g.gameNumber}</span>
           <span class="ply muted">ply {g.ply}</span>
@@ -239,9 +276,11 @@
         {#if g.lastSan}
           <div class="last-move muted small">last: {g.lastSan}</div>
         {/if}
-      </button>
+      </div>
     {/each}
   </div>
+{:else if tournamentId}
+  <div class="live-state" role="status">Waiting for the next game</div>
 {/if}
 
 <style>
@@ -254,6 +293,9 @@
     margin-top: var(--space-md);
     margin-bottom: var(--space-sm);
   }
+
+  .live-state { padding: 18px; border: 1px dashed var(--border); border-radius: var(--radius-md); color: var(--text-secondary); text-align: center; font-size: .8rem; }
+  .live-state.error { color: var(--danger); border-color: var(--danger); }
 
   .grid {
     display: grid;

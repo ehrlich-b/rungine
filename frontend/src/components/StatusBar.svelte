@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { App } from '../lib/wails';
+  import { route } from '../lib/router';
+  import { App, on } from '../lib/wails';
 
   let cpuFeatures = $state('');
   let engineCount = $state(0);
@@ -16,7 +17,9 @@
   }
 
   onMount(() => {
-    refresh();
+    const off = on('install:progress', () => { void refresh(); });
+    const unsubscribe = route.subscribe(() => { void refresh(); });
+    return () => { off(); unsubscribe(); };
   });
 </script>
 

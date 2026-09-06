@@ -149,23 +149,51 @@ func (m *EngineManager) StopEngine(id string) error {
 
 // StartAnalysis begins analysis on one or more engines.
 func (m *EngineManager) StartAnalysis(fen string, moves []string, engineIDs []string, params GoParams) error {
+	return m.StartAnalysisScoped("", fen, moves, engineIDs, params)
+}
+
+// StartAnalysisScoped begins analysis and stamps every update with analysisID.
+// A thinking engine is stopped and drained before its context is replaced.
+func (m *EngineManager) StartAnalysisScoped(analysisID, fen string, moves []string, engineIDs []string, params GoParams) error {
+	started := make([]*Engine, 0, len(engineIDs))
+	rollback := func() {
+		for _, engine := range started {
+			_ = engine.StopSearch()
+		}
+	}
 	for _, id := range engineIDs {
 		engine, err := m.GetEngine(id)
 		if err != nil {
+			rollback()
 			return err
 		}
 
+		if engine.State() == EngineStateThinking || engine.State() == EngineStatePondering {
+			if err := engine.StopSearch(); err != nil {
+				rollback()
+				return fmt.Errorf("stop analysis on %s: %w", id, err)
+			}
+			deadline := time.Now().Add(2 * time.Second)
+			for engine.State() != EngineStateReady && time.Now().Before(deadline) {
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
 		if engine.State() != EngineStateReady {
+			rollback()
 			return fmt.Errorf("engine %s not ready (state: %s)", id, engine.State())
 		}
 
 		if err := engine.SetPosition(fen, moves); err != nil {
+			rollback()
 			return fmt.Errorf("set position on %s: %w", id, err)
 		}
 
+		engine.SetAnalysisContext(analysisID, fen)
 		if err := engine.Go(params); err != nil {
+			rollback()
 			return fmt.Errorf("start analysis on %s: %w", id, err)
 		}
+		started = append(started, engine)
 	}
 	return nil
 }

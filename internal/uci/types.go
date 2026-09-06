@@ -92,7 +92,11 @@ func (s Score) String() string {
 
 // AnalysisInfo represents a single analysis update from the engine.
 type AnalysisInfo struct {
-	EngineID       string
+	EngineID string
+	// AnalysisID and PositionFEN identify the search that produced this update.
+	// They let clients discard buffered output after navigating to a new position.
+	AnalysisID     string
+	PositionFEN    string
 	Depth          int
 	SelDepth       int
 	Score          Score
@@ -122,17 +126,17 @@ type EngineIdentity struct {
 
 // GoParams specifies parameters for the "go" command.
 type GoParams struct {
-	Infinite  bool
-	Depth     int
-	Nodes     int64
-	MoveTime  time.Duration
-	WhiteTime time.Duration
-	BlackTime time.Duration
-	WhiteInc  time.Duration
-	BlackInc  time.Duration
-	MovesToGo int
+	Infinite    bool
+	Depth       int
+	Nodes       int64
+	MoveTime    time.Duration
+	WhiteTime   time.Duration
+	BlackTime   time.Duration
+	WhiteInc    time.Duration
+	BlackInc    time.Duration
+	MovesToGo   int
 	SearchMoves []string
-	Ponder    bool
+	Ponder      bool
 }
 
 // helper functions to avoid fmt import for simple conversions

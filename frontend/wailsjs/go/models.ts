@@ -1,6 +1,83 @@
 export namespace main {
-	
+
+	export class AnalysisImportNode {
+	    id: string;
+	    parentId: string;
+	    uci: string;
+	    san: string;
+	    fen: string;
+
+	    static createFrom(source: any = {}) {
+	        return new AnalysisImportNode(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.parentId = source["parentId"];
+	        this.uci = source["uci"];
+	        this.san = source["san"];
+	        this.fen = source["fen"];
+	    }
+	}
+	export class AnalysisImportResult {
+	    title: string;
+	    rootFen: string;
+	    result: string;
+	    nodes: AnalysisImportNode[];
+
+	    static createFrom(source: any = {}) {
+	        return new AnalysisImportResult(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.title = source["title"];
+	        this.rootFen = source["rootFen"];
+	        this.result = source["result"];
+	        this.nodes = this.convertValues(source["nodes"], AnalysisImportNode);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class AnalysisMoveResult {
+	    fen: string;
+	    moves: string[];
+	    san: string[];
+	    legalMoves: string[];
+	    outcome: string;
+
+	    static createFrom(source: any = {}) {
+	        return new AnalysisMoveResult(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.fen = source["fen"];
+	        this.moves = source["moves"];
+	        this.san = source["san"];
+	        this.legalMoves = source["legalMoves"];
+	        this.outcome = source["outcome"];
+	    }
+	}
 	export class AnalysisParams {
+	    analysisId: string;
 	    fen: string;
 	    moves: string[];
 	    engineIds: string[];
@@ -14,6 +91,7 @@ export namespace main {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.analysisId = source["analysisId"];
 	        this.fen = source["fen"];
 	        this.moves = source["moves"];
 	        this.engineIds = source["engineIds"];

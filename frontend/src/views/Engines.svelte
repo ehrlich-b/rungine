@@ -83,17 +83,17 @@
   onMount(() => {
     refresh();
 
-    const offDownload = on<{ engineID: string; downloaded: number; total: number }>(
+    const offDownload = on<{ engineId: string; downloaded: number; total: number }>(
       'download:progress',
       (p) => {
         if (!p) return;
         const pct = p.total > 0 ? Math.round((p.downloaded / p.total) * 100) : 0;
-        progress[p.engineID] = `Downloading ${pct}%`;
+        progress[p.engineId] = `Downloading ${pct}%`;
       },
     );
-    const offInstall = on<{ engineID: string; stage: string }>('install:progress', (p) => {
+    const offInstall = on<{ engineId: string; stage: string }>('install:progress', (p) => {
       if (!p) return;
-      progress[p.engineID] = p.stage;
+      progress[p.engineId] = p.stage;
     });
 
     return () => {
@@ -129,7 +129,7 @@
   </div>
 
   {#if installed.length === 0}
-    <p class="subtle">No engines installed yet — install one below to get started.</p>
+    <p class="subtle">No installed engines.</p>
   {:else}
     <div class="grid">
       {#each installed as eng (eng.ID)}
@@ -167,7 +167,7 @@
 
   <h2>Available</h2>
   {#if available.length === 0}
-    <p class="subtle">Registry is empty — check the embedded TOML.</p>
+    <p class="subtle">No available engines.</p>
   {:else}
     <div class="grid">
       {#each available as eng (eng.id)}
@@ -191,14 +191,14 @@
           <div class="actions">
             {#if installedAlready}
               <span class="muted">Installed</span>
-            {:else if status}
+            {:else if status && busyId === eng.id}
               <span class="muted">{status}</span>
             {:else}
               <button
                 class="primary"
                 disabled={busyId !== null || !eng.hasBuild}
                 onclick={() => install(eng.id)}>
-                Install
+                {status === 'Failed' ? 'Retry install' : 'Install'}
               </button>
             {/if}
           </div>
@@ -241,7 +241,7 @@
 
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
     gap: var(--space-md);
   }
 

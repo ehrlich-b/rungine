@@ -6,12 +6,24 @@ export function AddCustomEngine(arg1, arg2) {
   return window['go']['main']['App']['AddCustomEngine'](arg1, arg2);
 }
 
+export function AnalysisMovesToSAN(arg1, arg2) {
+  return window['go']['main']['App']['AnalysisMovesToSAN'](arg1, arg2);
+}
+
+export function ApplyAnalysisMove(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ApplyAnalysisMove'](arg1, arg2, arg3);
+}
+
 export function ApplyEngineProfile(arg1, arg2) {
   return window['go']['main']['App']['ApplyEngineProfile'](arg1, arg2);
 }
 
 export function DeleteTournament(arg1) {
   return window['go']['main']['App']['DeleteTournament'](arg1);
+}
+
+export function GetAnalysisPosition(arg1, arg2) {
+  return window['go']['main']['App']['GetAnalysisPosition'](arg1, arg2);
 }
 
 export function GetCPUFeatures() {
@@ -36,6 +48,10 @@ export function GetTournament(arg1) {
 
 export function GetTournamentPGN(arg1) {
   return window['go']['main']['App']['GetTournamentPGN'](arg1);
+}
+
+export function ImportAnalysisPGN(arg1) {
+  return window['go']['main']['App']['ImportAnalysisPGN'](arg1);
 }
 
 export function InstallEngine(arg1) {
@@ -72,6 +88,10 @@ export function PickEngineBinary() {
 
 export function RegisterEngine(arg1, arg2) {
   return window['go']['main']['App']['RegisterEngine'](arg1, arg2);
+}
+
+export function SavePGN(arg1, arg2) {
+  return window['go']['main']['App']['SavePGN'](arg1, arg2);
 }
 
 export function SetAnalysisThrottle(arg1) {

@@ -40,7 +40,7 @@ test('uninstall removes the engine card', async ({ page }) => {
   await expect(page.getByText('Stockfish 17')).toBeVisible();
   await page.getByRole('button', { name: 'Uninstall' }).click();
 
-  await expect(page.getByText('No engines installed yet')).toBeVisible();
+  await expect(page.getByText('No installed engines.')).toBeVisible();
   const uninstallCalls = await page.evaluate(() => window.__rungineMock.state.uninstallCalls);
   expect(uninstallCalls).toEqual(['sf17']);
 });
@@ -88,7 +88,7 @@ test('options editor saves overrides', async ({ page }) => {
   await page.goto('/#/engines');
 
   await page.getByRole('button', { name: 'Configure' }).click();
-  await expect(page.getByText('Hash table size in MB')).toBeVisible();
+  await expect(page.getByRole('spinbutton', { name: 'Hash', exact: true })).toBeVisible();
 
   // Apply the recommended value for Hash.
   await page.getByRole('button', { name: /use recommended \(512\)/ }).click();

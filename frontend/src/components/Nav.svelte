@@ -2,8 +2,9 @@
   import { route, navigate, type Route } from '../lib/router';
 
   const items: { id: Route; label: string }[] = [
-    { id: 'tournaments', label: 'Tournaments' },
+    { id: 'match', label: 'Play' },
     { id: 'analyze', label: 'Analyze' },
+    { id: 'tournaments', label: 'Tournaments' },
     { id: 'engines', label: 'Engines' },
     { id: 'settings', label: 'Settings' },
   ];
@@ -27,11 +28,12 @@
   nav {
     display: flex;
     align-items: center;
-    gap: var(--space-lg);
+    gap: var(--space-md);
     padding: var(--space-sm) var(--space-lg);
     background: var(--surface-1);
     border-bottom: 1px solid var(--border);
-    height: 44px;
+    min-height: 52px;
+    flex-wrap: wrap;
   }
 
   .brand {
@@ -44,6 +46,7 @@
   .links {
     display: flex;
     gap: var(--space-xs);
+    flex-wrap: wrap;
   }
 
   .link {

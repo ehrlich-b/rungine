@@ -1,13 +1,13 @@
 import { writable } from 'svelte/store';
 
-export type Route = 'tournaments' | 'analyze' | 'engines' | 'settings';
+export type Route = 'match' | 'tournaments' | 'analyze' | 'engines' | 'settings';
 
-const ROUTES: Route[] = ['tournaments', 'analyze', 'engines', 'settings'];
+const ROUTES: Route[] = ['match', 'tournaments', 'analyze', 'engines', 'settings'];
 
 function parse(): Route {
   const hash = window.location.hash.replace(/^#\/?/, '');
   const r = hash as Route;
-  return ROUTES.includes(r) ? r : 'tournaments';
+  return ROUTES.includes(r) ? r : 'match';
 }
 
 export const route = writable<Route>(parse());

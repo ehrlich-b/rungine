@@ -64,7 +64,7 @@ async function setupRunning(page: any) {
     tournaments: [runningTournament()],
   });
   await page.setViewportSize(WAILS_VIEWPORT);
-  await page.goto('/');
+  await page.goto('/#/tournaments');
   // Latest tournament auto-selects on mount; standings should appear directly.
   await expect(page.getByRole('heading', { name: 'Standings' })).toBeVisible();
 }
@@ -134,11 +134,11 @@ test('default viewport renders the running dashboard without horizontal overflow
   expect(overflow.scrollW).toBeLessThanOrEqual(overflow.clientW);
 });
 
-test('all dashboard sections render without occluding each other', async ({ page }) => {
+test('running tournament has a dedicated dashboard with all result sections', async ({ page }) => {
   await setupRunning(page);
   await fireLiveGames(page);
 
-  await expect(page.locator('form.setup')).toBeVisible();
+  await expect(page.locator('form.setup')).toBeHidden();
   await expect(page.locator('.progress')).toBeVisible();
   await expect(page.locator('table.standings')).toBeVisible();
   await expect(page.locator('table.crosstable')).toBeVisible();
@@ -149,12 +149,10 @@ test('all dashboard sections render without occluding each other', async ({ page
   const liveTiles = await page.locator('.tile').count();
   expect(liveTiles).toBe(2);
 
-  // Pairwise overlap check for the major non-overlapping regions.
-  const sections = ['form.setup', '.dashboard'];
-  const boxes = await Promise.all(
-    sections.map((s) => page.locator(s).first().boundingBox()),
-  );
-  expect(rectsOverlap(boxes[0]!, boxes[1]!)).toBe(false);
+  const dashboard = (await page.locator('.dashboard').boundingBox())!;
+  const main = (await page.locator('main').boundingBox())!;
+  expect(dashboard.x).toBeGreaterThanOrEqual(main.x - 1);
+  expect(dashboard.x + dashboard.width).toBeLessThanOrEqual(main.x + main.width + 1);
 
   // Header / nav / status bar stack vertically.
   const navBox = (await page.locator('nav').first().boundingBox())!;
@@ -194,7 +192,7 @@ test('long engine names in standings do not break the table layout', async ({ pa
     ],
   });
   await page.setViewportSize(WAILS_VIEWPORT);
-  await page.goto('/');
+  await page.goto('/#/tournaments');
   await expect(page.getByRole('heading', { name: 'Standings' })).toBeVisible();
 
   const overflow = await page.evaluate(() => {
@@ -228,27 +226,18 @@ test('analyze view fits at 1024x768 with multiple engine panels', async ({ page 
   await page.setViewportSize(WAILS_VIEWPORT);
   await page.goto('/#/analyze');
 
-  // Add three engine panels (use exact name matching to avoid substring collisions).
-  for (const eng of threeEngines) {
-    await page.getByRole('checkbox', { name: new RegExp(`^${eng.Name.replace(/[()]/g, '\\$&')}\\s+${eng.Version}$`) }).check();
-  }
-  await page.getByRole('button', { name: 'Start analysis' }).click();
+  await page.getByLabel('Add engine').selectOption('sf161');
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
   await page.evaluate(() => {
-    for (const id of ['sf17', 'sf161', 'sf17b']) {
+    const call = window.__rungineMock.state.startAnalysisCalls.at(-1);
+    for (const id of ['sf17', 'sf161']) {
       window.__rungineMock.fire('analysis:info', {
-        EngineID: id,
-        Depth: 18, SelDepth: 22,
-        Score: { Centipawns: 35, Mate: null },
-        Nodes: 1500000, NPS: 2_500_000, Time: 600_000_000,
-        PV: ['e2e4', 'e7e5', 'g1f3', 'b8c6'],
-        MultiPV: 1,
+        EngineID: id, AnalysisID: call.analysisId, PositionFEN: call.fen,
+        Depth: 18, SelDepth: 22, Score: { Centipawns: 35 }, NPS: 2_500_000,
+        PV: ['e2e4', 'e7e5', 'g1f3', 'b8c6'], MultiPV: 1,
       });
     }
   });
-
-  const overflow = await page.evaluate(() => {
-    const el = document.scrollingElement || document.documentElement;
-    return el.scrollWidth - el.clientWidth;
-  });
-  expect(overflow).toBeLessThanOrEqual(0);
+  await expect(page.locator('.score')).toHaveCount(2);
+  expect(await page.evaluate(() => [...document.querySelectorAll('main, .analysis-page, .workspace, .side-column')].every(e => e.scrollWidth <= e.clientWidth + 1))).toBe(true);
 });

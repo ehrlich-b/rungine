@@ -187,8 +187,12 @@ export async function setupMock(page: Page, overrides: Partial<RungineMockState>
     (window as any).go = {
       main: {
         App: {
+          SavePGN: (filename: string, content: string) => {
+            (window as any).__savedPGN = { filename, content };
+            return Promise.resolve(true);
+          },
           GetCPUFeatures: () => Promise.resolve(state.cpuFeatures),
-          GetEngineOptions: () => Promise.resolve({}),
+          GetEngineOptions: () => Promise.resolve({ MultiPV: {}, Threads: {}, Hash: {} }),
           GetEngineOptionConfig: () => Promise.resolve(state.optionConfig),
           ListEngineProfiles: () => Promise.resolve([]),
           ApplyEngineProfile: () => Promise.resolve({}),
@@ -205,6 +209,7 @@ export async function setupMock(page: Page, overrides: Partial<RungineMockState>
           RegisterEngine: () => Promise.resolve(),
           UnregisterEngine: () => Promise.resolve(),
           SetAnalysisThrottle: () => Promise.resolve(),
+          AnalysisMovesToSAN: (_fen: string, moves: string[]) => Promise.resolve(moves),
           SetEngineOption: () => Promise.resolve(),
           SetEngineOptionConfig: (id: string, options: Record<string, string>) => {
             state.setEngineOptionConfigCalls.push({ id, options });

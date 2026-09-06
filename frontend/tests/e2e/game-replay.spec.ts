@@ -90,10 +90,11 @@ async function setupTournamentWithGame(page: any) {
 
 test('clicking a finished game opens the replay view', async ({ page }) => {
   await setupTournamentWithGame(page);
-  await page.goto('/');
+  await page.goto('/#/tournaments');
 
   // The first tournament is loaded once we click in the tournament list.
   // List item selector — there's only one, so it's auto-selected at goto time? Let me trigger.
+  await page.getByRole('button', { name: 'History', exact: true }).click();
   await page.waitForSelector('.tlist');
   await page.locator('.tlist-item').first().click();
   await expect(page.getByRole('heading', { name: 'Standings' })).toBeVisible();
@@ -109,8 +110,9 @@ test('clicking a finished game opens the replay view', async ({ page }) => {
 
 test('arrow keys advance and rewind plies', async ({ page }) => {
   await setupTournamentWithGame(page);
-  await page.goto('/');
+  await page.goto('/#/tournaments');
 
+  await page.getByRole('button', { name: 'History', exact: true }).click();
   await page.waitForSelector('.tlist');
   await page.locator('.tlist-item').first().click();
   await page.locator('.game').first().click();
@@ -136,7 +138,8 @@ test('arrow keys advance and rewind plies', async ({ page }) => {
 
 test('clicking move list jumps to that ply', async ({ page }) => {
   await setupTournamentWithGame(page);
-  await page.goto('/');
+  await page.goto('/#/tournaments');
+  await page.getByRole('button', { name: 'History', exact: true }).click();
   await page.waitForSelector('.tlist');
   await page.locator('.tlist-item').first().click();
   await page.locator('.game').first().click();
@@ -148,7 +151,8 @@ test('clicking move list jumps to that ply', async ({ page }) => {
 
 test('eval graph appears for games with moves', async ({ page }) => {
   await setupTournamentWithGame(page);
-  await page.goto('/');
+  await page.goto('/#/tournaments');
+  await page.getByRole('button', { name: 'History', exact: true }).click();
   await page.waitForSelector('.tlist');
   await page.locator('.tlist-item').first().click();
   await page.locator('.game').first().click();

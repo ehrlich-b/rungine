@@ -6,6 +6,9 @@
   import LiveGames from '../components/LiveGames.svelte';
   import type { registry } from '../../wailsjs/go/models';
   import { main } from '../../wailsjs/go/models';
+  import { savePGN } from '../lib/files';
+  import { pendingGame } from '../lib/gameSource';
+  import { get } from 'svelte/store';
 
   type Format = 'match' | 'round-robin' | 'gauntlet';
 
@@ -178,6 +181,7 @@
   }
 
   let starting = $state(false);
+  let stopping = $state(false);
   let error = $state<string | null>(null);
   let activeTournamentId = $state<string | null>(null);
   let summary = $state<main.TournamentSummary | null>(null);
@@ -185,22 +189,47 @@
 
   let viewingGame = $state<{ id: string; gameNumber: number } | null>(null);
   let gameDetail = $state<main.GameDetail | null>(null);
+  let initialGamePly = $state<number | undefined>(undefined);
+  let viewMode = $state<'new' | 'current' | 'history'>('new');
+  let advanced = $state(false);
 
   let unsubs: Array<() => void> = [];
+  let gameRequest = 0;
+  let disposed = false;
 
-  async function openGame(id: string, gameNumber: number) {
+  async function openGame(id: string, gameNumber: number, ply?: number) {
+    const request = ++gameRequest;
     viewingGame = { id, gameNumber };
+    initialGamePly = ply;
     try {
-      gameDetail = await App.GetGameDetail(id, gameNumber);
+      const detail = await App.GetGameDetail(id, gameNumber);
+      if (disposed || request !== gameRequest || viewingGame?.id !== id || viewingGame?.gameNumber !== gameNumber) return;
+      gameDetail = detail ? main.GameDetail.createFrom(detail) : detail;
     } catch (e) {
+      if (disposed || request !== gameRequest) return;
       error = `Failed to load game: ${e}`;
       viewingGame = null;
     }
   }
 
+  async function reconcileOpenGame() {
+    const selected = viewingGame;
+    if (!selected) return;
+    const request = gameRequest;
+    try {
+      const detail = await App.GetGameDetail(selected.id, selected.gameNumber);
+      if (disposed || request !== gameRequest || viewingGame?.id !== selected.id || viewingGame?.gameNumber !== selected.gameNumber) return;
+      if (detail) gameDetail = main.GameDetail.createFrom(detail);
+    } catch (e) {
+      if (!disposed && request === gameRequest) error = `Failed to update game: ${e}`;
+    }
+  }
+
   function closeGame() {
+    gameRequest++;
     viewingGame = null;
     gameDetail = null;
+    initialGamePly = undefined;
   }
 
   async function refresh() {
@@ -208,9 +237,9 @@
       installed = (await App.ListInstalledEngines()) ?? [];
       tournaments = (await App.ListTournaments()) ?? [];
       if (!activeTournamentId && tournaments.length > 0) {
-        // Auto-focus the most recent tournament so the dashboard is visible
-        // immediately, even when there's only one in the list.
-        activeTournamentId = tournaments[tournaments.length - 1].id;
+        const resumable = tournaments.slice().reverse().find((t) => t.status === 'running');
+        activeTournamentId = resumable?.id ?? tournaments[tournaments.length - 1].id;
+        if (resumable) viewMode = 'current';
       }
       if (activeTournamentId) {
         summary = await App.GetTournament(activeTournamentId);
@@ -316,6 +345,7 @@
       activeTournamentId = id;
       summary = await App.GetTournament(id);
       tournaments = (await App.ListTournaments()) ?? [];
+      viewMode = 'current';
     } catch (e) {
       error = `Start failed: ${e}`;
     } finally {
@@ -324,11 +354,16 @@
   }
 
   async function stop() {
-    if (!activeTournamentId) return;
+    if (!activeTournamentId || stopping) return;
+    stopping = true;
+    error = null;
     try {
       await App.StopTournament(activeTournamentId);
+      summary = await App.GetTournament(activeTournamentId);
     } catch (e) {
       error = `Stop failed: ${e}`;
+    } finally {
+      stopping = false;
     }
   }
 
@@ -402,6 +437,8 @@
         : '',
       showOptions: false,
     }));
+    advanced = true;
+    viewMode = 'new';
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -421,19 +458,11 @@
     });
   }
 
-  async function exportPGN() {
-    if (!summary) return;
+  async function exportPGN(tournament: main.TournamentSummary | null = summary) {
+    if (!tournament) return;
     try {
-      const pgn = await App.GetTournamentPGN(summary.id);
-      const blob = new Blob([pgn], { type: 'application/x-chess-pgn' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${summary.id}.pgn`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      const pgn = await App.GetTournamentPGN(tournament.id);
+      await savePGN(pgn, `${tournament.id}.pgn`);
     } catch (e) {
       error = `Export failed: ${e}`;
     }
@@ -454,21 +483,46 @@
   }
 
   onMount(() => {
-    refresh();
+    const destination = get(pendingGame);
+    pendingGame.set(null);
+    if (destination) {
+      activeTournamentId = destination.tournamentId;
+      viewMode = 'current';
+      void (async () => {
+        await refresh();
+        await openGame(destination.tournamentId, destination.gameNumber, destination.ply);
+      })();
+    } else {
+      refresh();
+    }
 
     unsubs.push(
-      on<{ tournamentId: string }>('tournament:gameComplete', async (p) => {
-        if (p && (p.tournamentId === activeTournamentId || activeTournamentId === null)) {
-          if (activeTournamentId) {
-            summary = await App.GetTournament(activeTournamentId);
-          }
-        }
+      on<{ tournamentId: string }>('tournament:gameComplete', (p) => {
+        if (!p || disposed || p.tournamentId !== activeTournamentId) return;
+        void (async () => {
+          try {
+            const id = activeTournamentId;
+            if (!id) return;
+            const next = await App.GetTournament(id);
+            if (!disposed && activeTournamentId === id) summary = next;
+            if (viewingGame?.id === id) await reconcileOpenGame();
+          } catch (e) { if (!disposed) error = `Refresh failed: ${e}`; }
+        })();
       }),
-      on<{ tournamentId: string; status: string }>('tournament:done', async (p) => {
-        if (p && p.tournamentId === activeTournamentId) {
-          summary = await App.GetTournament(activeTournamentId);
-        }
-        tournaments = (await App.ListTournaments()) ?? [];
+      on<{ tournamentId: string; status: string }>('tournament:done', (p) => {
+        if (!p || disposed) return;
+        void (async () => {
+          try {
+            const id = p.tournamentId;
+            if (id === activeTournamentId) {
+              const next = await App.GetTournament(id);
+              if (!disposed && activeTournamentId === id) summary = next;
+              if (viewingGame?.id === id) await reconcileOpenGame();
+            }
+            const nextList = await App.ListTournaments() ?? [];
+            if (!disposed) tournaments = nextList;
+          } catch (e) { if (!disposed) error = `Refresh failed: ${e}`; }
+        })();
       }),
       on<{ tournamentId: string; sprt: main.SprtState }>('tournament:sprt', (p) => {
         if (p && p.tournamentId === activeTournamentId && summary) {
@@ -476,9 +530,15 @@
         }
       }),
     );
+    const detailTimer = setInterval(() => {
+      if (viewingGame && summary?.status === 'running') void reconcileOpenGame();
+    }, 1200);
+    unsubs.push(() => clearInterval(detailTimer));
   });
 
   onDestroy(() => {
+    disposed = true;
+    gameRequest++;
     unsubs.forEach((u) => u());
   });
 </script>
@@ -486,26 +546,24 @@
 <section class="page">
   <header>
     <h1>Tournaments</h1>
-    {#if summary && summary.status === 'running'}
-      <button class="danger" onclick={stop}>Stop tournament</button>
-    {/if}
+    <nav class="view-tabs" aria-label="Tournament views">
+      <button class:active={viewMode === 'new'} onclick={() => (viewMode = 'new')}>New</button>
+      <button class:active={viewMode === 'current'} disabled={!summary} onclick={() => (viewMode = 'current')}>Current{#if summary?.status === 'running'}<i></i>{/if}</button>
+      <button class:active={viewMode === 'history'} onclick={() => (viewMode = 'history')}>History</button>
+    </nav>
   </header>
 
   {#if error}
     <div class="error">{error}</div>
   {/if}
 
-  {#if installed.length < 1}
+  {#if installed.length < 1 && viewMode === 'new'}
     <div class="empty">
       <h2>Install an engine to begin</h2>
-      <p class="subtle">
-        You can play one engine against itself with different option configs, or
-        install a second engine for engine-vs-engine matches.
-      </p>
       <button class="primary" onclick={() => navigate('engines')}>Go to Engines</button>
     </div>
   {:else}
-    <div class="layout">
+    <div class="layout view-{viewMode}">
       <form
         class="setup"
         onsubmit={(e) => {
@@ -528,16 +586,12 @@
               </button>
             {/each}
           </div>
-          <span class="hint subtle">
-            Click + to add an engine slot. Add the same engine twice with different
-            options to play it against itself.
-          </span>
         </div>
 
         <div class="field">
           <span class="label">Tournament slots ({slots.length})</span>
           {#if slots.length === 0}
-            <p class="subtle small">No engines selected yet.</p>
+            <span class="muted small">0 slots</span>
           {:else}
             <div class="slots">
               {#each slots as slot, i (slot.slotId)}
@@ -616,6 +670,10 @@
             <span>Pair mode (mirror colors)</span>
           </label>
         </div>
+
+        <details class="advanced" bind:open={advanced}>
+          <summary>Advanced <span>{advanced ? '−' : '+'}</span></summary>
+          <div class="advanced-body">
 
         <div class="field">
           <span class="label">Time control</span>
@@ -772,10 +830,6 @@
                   <input type="number" step="0.01" min="0.001" max="0.5" bind:value={sprtBeta} />
                 </label>
               </div>
-              <span class="hint subtle">
-                First slot is the candidate. Match stops as soon as LLR crosses
-                a bound.
-              </span>
             {/if}
           </div>
         {/if}
@@ -821,6 +875,8 @@
             </div>
           {/if}
         </div>
+          </div>
+        </details>
 
         <button type="submit" class="primary" disabled={!canStart()}>
           {starting ? 'Starting…' : 'Start tournament'}
@@ -828,19 +884,24 @@
       </form>
 
       <div class="dashboard">
+        <div class="current-panel">
         {#if viewingGame && gameDetail}
           <GameView
             detail={gameDetail}
             onClose={closeGame}
-            tournamentId={viewingGame.id} />
+            tournamentId={viewingGame.id}
+            isLive={summary?.status === 'running'}
+            initialPly={initialGamePly} />
 
         {:else if summary}
           <div class="card">
             <div class="card-head">
               <strong>Tournament {summary.id}</strong>
               <span class="status status-{summary.status}">{summary.status}</span>
-              {#if summary.outcomes.length > 0}
-                <button class="export" onclick={exportPGN}>Export PGN</button>
+              {#if summary.status === 'running'}
+                <button class="danger run-stop" disabled={stopping} onclick={stop}>{stopping ? 'Stopping…' : 'Stop tournament'}</button>
+              {:else if summary.outcomes.length > 0}
+                <button class="export" onclick={() => exportPGN()}>Export PGN</button>
               {/if}
             </div>
             <div class="progress">
@@ -990,11 +1051,9 @@
             {/if}
           </div>
         {:else}
-          <div class="hint-card">
-            Configure a tournament on the left and click Start. Live standings and
-            game results appear here.
-          </div>
+          <div class="hint-card">No tournament selected</div>
         {/if}
+        </div>
 
         {#if tournaments.length > 0}
           <h3 class="section">All tournaments</h3>
@@ -1011,6 +1070,7 @@
                   onclick={async () => {
                     activeTournamentId = t.id;
                     summary = await App.GetTournament(t.id);
+                    viewMode = 'current';
                   }}>
                   <span class="tlist-id">{t.id}</span>
                   <span class="muted">{t.spec.format}</span>
@@ -1031,6 +1091,9 @@
                     onclick={() => reRunTournament(t)}>
                     Re-run
                   </button>
+                  {#if t.outcomes.length > 0}
+                    <button type="button" class="tlist-action" onclick={() => exportPGN(t)}>PGN</button>
+                  {/if}
                   {#if t.status !== 'running'}
                     <button
                       type="button"
@@ -1062,6 +1125,25 @@
     align-items: center;
     justify-content: space-between;
   }
+
+  .view-tabs {
+    display: flex;
+    gap: 3px;
+    padding: 3px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface-1);
+  }
+
+  .view-tabs button {
+    border: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    padding: 7px 13px;
+  }
+
+  .view-tabs button.active { background: var(--surface-2); color: var(--text-primary); }
+  .view-tabs i { display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: var(--accent); }
 
   .error {
     background: rgba(248, 113, 113, 0.1);
@@ -1099,6 +1181,13 @@
     align-items: flex-start;
   }
 
+  .layout.view-new { grid-template-columns: minmax(0, 720px); justify-content: center; }
+  .layout.view-new .dashboard { display: none; }
+  .layout.view-current, .layout.view-history { grid-template-columns: minmax(0, 1fr); }
+  .layout.view-current .setup, .layout.view-history .setup { display: none; }
+  .layout.view-current .section, .layout.view-current .tlist { display: none; }
+  .layout.view-history .current-panel { display: none; }
+
   @media (max-width: 900px) {
     .layout {
       grid-template-columns: 1fr;
@@ -1131,6 +1220,12 @@
     flex-direction: column;
     gap: var(--space-md);
   }
+
+  .advanced { border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+  .advanced summary { cursor: pointer; list-style: none; padding: 12px 0; color: var(--text-secondary); font-size: .8rem; display: flex; justify-content: space-between; }
+  .advanced summary::-webkit-details-marker { display: none; }
+  .advanced-body { display: flex; flex-direction: column; gap: var(--space-md); padding: 4px 0 8px; }
+  .run-stop { margin-left: auto; }
 
   h2 {
     margin: 0;

@@ -41,7 +41,9 @@
   .evalbar {
     position: relative;
     width: 20px;
-    height: 100%;
+    align-self: stretch;
+    flex-shrink: 0;
+    min-height: 100px;
     display: flex;
     flex-direction: column-reverse; /* white at the bottom */
     border-radius: var(--radius-sm);

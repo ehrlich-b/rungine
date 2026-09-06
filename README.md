@@ -1,72 +1,49 @@
 # Rungine
 
-A desktop chess application for running, analyzing, and managing UCI chess engines.
+A desktop workspace for chess engine analysis and tournaments, built with Go, Svelte, and Wails.
 
-## What is this?
+The v1 iteration builds on a working single-match prototype:
 
-Rungine is a UCI omni-client. Chess engines (Stockfish, Leela Chess Zero, etc.) speak the Universal Chess Interface protocol - Rungine makes it trivial to install, configure, and use any of them.
+- **Play:** choose two engines, watch one game, review moves, and rematch.
+- **Analyze:** explore positions and variations, compare engine lines, and keep analysis in local tabs.
+- **Tournaments:** configure a match, round robin, or gauntlet; watch live games, inspect results, and rerun.
+- **Engines:** install a curated engine or register a local UCI executable.
 
-**Key features:**
-- One-click engine installation from curated registry
-- Multi-engine simultaneous analysis
-- Game viewer with full PGN support
-- Engine-vs-engine tournaments
-- Live game following (Lichess, Chess.com)
-- Local game database with search
-
-## Installation
-
-### Pre-built binaries
-
-Download from [Releases](https://github.com/ehrlich-b/rungine/releases).
-
-### Build from source
-
-Requirements:
-- Go 1.21+
-- Node.js 18+ (for frontend build)
-- Wails CLI: `go install github.com/wailsapp/wails/v2/cmd/wails@latest`
-
-```bash
-git clone https://github.com/ehrlich-b/rungine.git
-cd rungine
-wails build
-```
-
-Binary will be in `build/bin/`.
-
-## Quick Start
-
-1. Launch Rungine
-2. Go to Engine Library → Install Stockfish (one click)
-3. Load a PGN or paste a FEN
-4. Click Analyze
+See [V1.md](V1.md) for the current direction and verification gates. The older [DESIGN.md](DESIGN.md) and [TODO.md](TODO.md) describe historical architecture and backlog.
 
 ## Development
 
-```bash
-# Live development mode (hot reload)
+Requires Go, Node.js, and the Wails v2 CLI.
+
+```sh
 wails dev
+```
 
-# Run tests
-go test ./...
+Build the native app:
 
-# Build for production
+```sh
 wails build
 ```
 
-See [DESIGN.md](DESIGN.md) for architecture details.
+On macOS the build is at `build/bin/rungine.app`.
 
-## Project Status
+## Verification
 
-Early development. See TODO.md for current progress.
+```sh
+go test ./...
+npm run build --prefix frontend
+npm run test:e2e:install --prefix frontend
+npm run test:e2e --prefix frontend -- --workers=1
+```
 
-## License
+The normal backend suite uses synthetic fixtures. Actual engines are opt-in:
 
-MIT
+```sh
+RUNGINE_TEST_ENGINE=/absolute/path/to/stockfish go test -run TestV0RealEngineLifecycle .
+```
 
-## Acknowledgments
+Avoid real-engine checks on battery; stored replays and browser mocks cover UI changes.
 
-- [Stockfish](https://stockfishchess.org/) and all open-source engine authors
-- [Lichess](https://lichess.org/) for API access and inspiration
-- [Wails](https://wails.io/) for the framework
+## Local data
+
+Engine registrations and tournament history are stored in `~/.rungine`. Set `RUNGINE_DATA_DIR` to use a separate directory for manual testing. Analysis tabs are stored in the desktop WebView's local storage. PGN exports use the native save dialog.

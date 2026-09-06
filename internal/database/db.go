@@ -29,7 +29,11 @@ func Open(path string) (*DB, error) {
 		if err != nil {
 			return nil, fmt.Errorf("home dir: %w", err)
 		}
-		path = filepath.Join(home, ".rungine", "rungine.db")
+		root := os.Getenv("RUNGINE_DATA_DIR")
+		if root == "" {
+			root = filepath.Join(home, ".rungine")
+		}
+		path = filepath.Join(root, "rungine.db")
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, fmt.Errorf("mkdir: %w", err)
