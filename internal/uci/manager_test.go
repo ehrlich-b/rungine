@@ -215,6 +215,10 @@ func TestEmitThrottledIndependentKeys(t *testing.T) {
 
 func TestEmitThrottledNoCallback(t *testing.T) {
 	m := NewEngineManager()
+	// With no callback set, emitThrottled must not panic and must still record the emit time.
 	m.emitThrottled(AnalysisInfo{EngineID: "e1", MultiPV: 1, PV: []string{"e2e4"}})
 	m.emitThrottled(AnalysisInfo{EngineID: "e1", MultiPV: 1, PV: []string{"e2e4"}})
+	if _, ok := m.lastEmit["e1:1"]; !ok {
+		t.Error("emitThrottled did not record an emit time for engine e1, MultiPV 1 with no callback set")
+	}
 }
