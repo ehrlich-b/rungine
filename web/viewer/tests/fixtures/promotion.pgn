@@ -1,0 +1,8 @@
+[Event "Black to move and promotion regression"]
+[White "White · Promotion"]
+[Black "Black · Nonstandard starting position"]
+[SetUp "1"]
+[FEN "7k/P7/8/8/8/8/7p/4K3 b - - 0 37"]
+[Result "*"]
+
+37... h1=Q+ {[%eval #-3]} 38. Kd2 Qd5+ 39. Kc3 *

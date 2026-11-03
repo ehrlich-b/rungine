@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NGN · October games</title>
+<link rel="stylesheet" href="../style.css"><script src="../../viewer/rungine-viewer.js" defer></script></head>
+<body><main><header><p class="eyebrow">NGN / GAME ROOM</p><h1>Two October wins.</h1><p>Replay the games behind NGN’s October 19 videos.</p></header>
+<p class="notice">The original game scores are unavailable in this copy. Replay will be available when the verified PGNs are restored.</p>
+<div class="games"><article><h2>01 <span>Black Marlin 9.0</span></h2><p>NGN as White · 1–0 · 49 moves</p><rungine-viewer id="black-marlin"></rungine-viewer></article>
+<article><h2>02 <span>Berserk 12</span></h2><p>NGN as White · 1–0 · 77 moves</p><rungine-viewer id="berserk"></rungine-viewer></article></div>
+<footer><a href="../demo/">Try an annotated demonstration →</a><p>These wins are selected games, not the full matchup results.</p></footer></main>
+<script>
+// Load only scores with recorded hashes. Missing inputs stay visible inline.
+fetch('SOURCES.json').then(r => r.json()).then(({games}) => {
+  games.forEach((game, i) => { if (game.sha256) document.querySelectorAll('rungine-viewer')[i].setAttribute('src', game.pgn); });
+});
+</script></body></html>

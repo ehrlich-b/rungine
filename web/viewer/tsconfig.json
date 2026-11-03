@@ -1,0 +1,5 @@
+{
+  "extends": "../../frontend/tsconfig.json",
+  "compilerOptions": { "baseUrl": "../../frontend", "paths": { "chess.js": ["node_modules/chess.js/dist/types/chess.d.ts"] } },
+  "include": ["src/**/*.ts", "src/**/*.svelte", "../../frontend/src/components/Board.svelte", "../../frontend/src/components/Piece.svelte", "../../frontend/src/components/EvalBar.svelte", "../../frontend/src/components/AnalysisMoves.svelte"]
+}

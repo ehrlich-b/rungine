@@ -47,3 +47,15 @@ Avoid real-engine checks on battery; stored replays and browser mocks cover UI c
 ## Local data
 
 Engine registrations and tournament history are stored in `~/.rungine`. Set `RUNGINE_DATA_DIR` to use a separate directory for manual testing. Analysis tabs are stored in the desktop WebView's local storage. PGN exports use the native save dialog.
+
+## Web viewer
+
+Embed a chess replay with one self-contained script and `<rungine-viewer>`.
+See [usage and build instructions](web/viewer/README.md) and the
+[annotated example](web/examples/demo/index.html). The browser viewer needs
+no Wails backend.
+
+## License
+
+Rungine is available under the [MIT License](LICENSE). Copyright (c) 2026
+Bryan Ehrlich. Bundled third-party notices accompany the web viewer.

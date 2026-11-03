@@ -1,0 +1,27 @@
+{
+  "screen": "October 19, 2026",
+  "games": [
+    {
+      "white": "NGN",
+      "black": "Black Marlin 9.0",
+      "video": "/media/ngn/ngn-vs-black-marlin.mp4",
+      "source": "rig:/home/ehrli/ngn-data/claim-v4-20261016/attempt-002/screen/games/Black Marlin 9.0-26-white.json",
+      "reportedSourceSHA256Prefix": "1169662b",
+      "expectedPlies": 97,
+      "pgn": "ngn-vs-black-marlin.pgn",
+      "sha256": null,
+      "status": "Original score unavailable; no PGN reconstructed"
+    },
+    {
+      "white": "NGN",
+      "black": "Berserk 12",
+      "video": "/media/ngn/ngn-vs-berserk.mp4",
+      "source": "rig:/home/ehrli/ngn-data/claim-v4-20261016/attempt-002/screen/games/Berserk 12-01-white.json",
+      "reportedSourceSHA256Prefix": "221dcf06",
+      "expectedPlies": 153,
+      "pgn": "ngn-vs-berserk.pgn",
+      "sha256": null,
+      "status": "Original score unavailable; no PGN reconstructed"
+    }
+  ]
+}
