@@ -3,6 +3,7 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { fileURLToPath } from 'node:url';
 
 export default defineConfig({
+  publicDir: false,
   resolve: { alias: { 'chess.js': fileURLToPath(new URL('./node_modules/chess.js/dist/esm/chess.js', import.meta.url)) } },
   // Content hashes keep the standalone asset identical across checkout paths.
   plugins: [
