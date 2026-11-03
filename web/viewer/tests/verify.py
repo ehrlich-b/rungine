@@ -36,7 +36,9 @@ elif mode == "sources":
         assert path.is_file(), f"Missing original game score: {path}; source: {game['source']}"
         actual = hashlib.sha256(path.read_bytes()).hexdigest()
         assert game["sha256"] == actual, "PGN provenance hash mismatch"
-        assert len(game["sha256"]) == 64
+        assert re.fullmatch(r"[0-9a-f]{64}", game["sha256"])
+        assert re.fullmatch(r"[0-9a-f]{64}", game.get("sourceSHA256", "")), "Missing full original source hash"
+        assert game["sourceSHA256"].startswith(game["reportedSourceSHA256Prefix"]), "Original source identity mismatch"
         oracle = json.loads(subprocess.check_output(["go", "run", "./web/viewer/tests/oracle", str(path)], text=True))
         assert oracle["tags"]["White"].upper() == "NGN"
         assert oracle["tags"]["Black"] == game["black"]

@@ -48,6 +48,14 @@ Open `/web/examples/demo/` for an annotated demonstration. `/web/examples/ngn/`
 records the two requested NGN games; their original scores must be supplied
 before that example can replay them. No demonstration is labeled as an NGN game.
 
+Record each original score's full `sourceSHA256` and the exported PGN's `sha256`
+in `SOURCES.json`. The source hash must match the recorded identity prefix.
+Run `python3 web/viewer/tests/verify.py sources` to check provenance and game
+identities. `node web/viewer/tests/browser.mjs --ngn` then replays both viewers
+on the NGN example itself and captures it at desktop and phone sizes in both
+system themes. Missing original scores fail this command. Without `--ngn`,
+the browser suite exercises the separate demonstration and special-move fixtures.
+
 The board, piece drawing, evaluation bar and move list are the same Svelte
 components used by the desktop app. The viewer adapter supplies a main-line
 analysis tree without importing the desktop bridge or workspace store.

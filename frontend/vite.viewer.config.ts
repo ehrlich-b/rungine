@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 
 export default defineConfig({
   resolve: { alias: { 'chess.js': fileURLToPath(new URL('./node_modules/chess.js/dist/esm/chess.js', import.meta.url)) } },
-  plugins: [svelte({ emitCss: false })],
+  // Content hashes keep the standalone asset identical across checkout paths.
+  plugins: [svelte({ emitCss: false, compilerOptions: { cssHash: ({ css, hash }) => `svelte-${hash(css)}` } })],
   // Escape PGN parser whitespace literals so generated code has no trailing whitespace.
   esbuild: { supported: { 'template-literal': false } },
   build: {

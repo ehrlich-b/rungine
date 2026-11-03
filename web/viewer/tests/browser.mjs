@@ -28,7 +28,7 @@ const server = createServer(async (req, res) => {
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const origin = `http://127.0.0.1:${server.address().port}`;
 let browser;
-const report = { bundleBytes: (await readFile('web/viewer/rungine-viewer.js')).length, games: [], screenshots: [], errors: [], externalRequests: [], dialogs: [] };
+const report = { authenticNGNReplay: ngn, bundleBytes: (await readFile('web/viewer/rungine-viewer.js')).length, games: [], screenshots: [], errors: [], externalRequests: [], dialogs: [] };
 assert(report.bundleBytes < 200000);
 try {
   // The shared cache's installed Chromium is used explicitly; no browser download.
@@ -37,7 +37,7 @@ try {
   page.on('pageerror', e => report.errors.push(String(e)));
   page.on('dialog', d => { report.dialogs.push(d.type()); d.dismiss(); });
   page.on('request', r => { if (!r.url().startsWith(origin)) report.externalRequests.push(r.url()); });
-  await page.goto(origin + '/web/examples/demo/');
+  await page.goto(origin + (ngn ? '/web/examples/ngn/' : '/web/examples/demo/'));
   const viewer = page.locator('rungine-viewer').first();
   await viewer.locator('[data-fen]').waitFor();
   await viewer.locator('.square').first().waitFor();
@@ -45,12 +45,19 @@ try {
   // Ignore that field only for position comparison; compare both final FENs
   // verbatim as well when the final move is not a double pawn push.
   const normalized = fen => { const fields = fen.split(' '); fields[3] = '-'; return fields.join(' '); };
-  for (const { path, oracle } of games) {
-    await viewer.evaluate((el, src) => { el.removeAttribute('src'); el.pgn = ''; el.setAttribute('src', '/' + src); }, path);
-    await page.waitForFunction(() => document.querySelector('rungine-viewer').shadowRoot.querySelector('.square'));
+  for (const [index, { path, oracle }] of games.entries()) {
+    // Authentic replay exercises each example's own URL wiring.
+    const viewer = page.locator('rungine-viewer').nth(ngn ? index : 0);
+    if (ngn) {
+      await viewer.locator('.square').first().waitFor();
+      assert.equal(await viewer.getAttribute('src'), path.split('/').at(-1));
+    } else {
+      await viewer.evaluate((el, src) => { el.removeAttribute('src'); el.pgn = ''; el.setAttribute('src', '/' + src); }, path);
+      await viewer.locator('.square').first().waitFor();
+    }
     const state = viewer.locator('[data-fen]');
     for (let ply = 0; ply < oracle.positions.length; ply++) {
-      await page.waitForFunction(p => document.querySelector('rungine-viewer').shadowRoot.querySelector('[data-ply]')?.dataset.ply === String(p), ply);
+      await viewer.locator(`[data-ply="${ply}"]`).waitFor();
       assert.equal(normalized(await state.getAttribute('data-fen')), normalized(oracle.positions[ply]), `${path} ply ${ply}`);
       // Cross-check all 64 actual squares and pieces, not just exposed metadata.
       const pieces = await viewer.locator('.square').evaluateAll(squares => squares.map(square => square.querySelector('.piece')?.getAttribute('aria-label') ?? null));
@@ -109,30 +116,33 @@ try {
     await extra.getByRole('button', { name: 'Last move', exact: true }).click();
     assert.equal(await extra.locator('[data-ply]').getAttribute('data-ply'), '1');
     await extra.evaluate(el => el.remove());
-    for (const scheme of ['light', 'dark']) {
-      await page.emulateMedia({ colorScheme: scheme });
-      for (const [width, height] of [[1440, 900], [390, 844]]) {
-        await page.setViewportSize({ width, height });
-        for (const example of ['demo', 'ngn']) {
-          await page.goto(`${origin}/web/examples/${example}/`);
-          if (example === 'demo') await page.locator('rungine-viewer').first().locator('.square').first().waitFor();
-          else await page.getByText('No game loaded.').first().waitFor();
-          await page.waitForTimeout(100);
-          await page.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth, null, { timeout: 5000 }).catch(async error => { console.log(await page.locator('rungine-viewer').first().evaluate(el => ({ host: el.getBoundingClientRect().toJSON(), viewer: el.shadowRoot.querySelector('.viewer').getBoundingClientRect().toJSON(), board: el.shadowRoot.querySelector('.board')?.getBoundingClientRect().toJSON(), nav: el.shadowRoot.querySelector('nav')?.getBoundingClientRect().toJSON(), body: document.body.scrollWidth }))); throw error; });
-          const colors = await page.locator('rungine-viewer').first().locator('.viewer').evaluate(el => getComputedStyle(el).backgroundColor);
-          assert.equal(colors, scheme === 'dark' ? 'rgb(24, 37, 33)' : 'rgb(255, 253, 248)');
-          const name = `${example}-${width}-${scheme}.png`;
-          await page.screenshot({ path: resolve(output, name), fullPage: false });
-          report.screenshots.push(name);
-        }
-      }
-    }
     // Zero, one and overflowing move list, with long participant names.
+    await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(origin + '/web/examples/demo/');
     for (const [label, pgn] of [['zero', '[White "White participant with a very long engine build name"]\n[Black "Black participant with a very long engine build name"]\n\n*'], ['one', '1. e4 *'], ['many', await readFile('web/examples/demo/game.pgn', 'utf8')]]) {
       await viewer.evaluate((el, pgn) => { el.removeAttribute('src'); el.pgn = pgn; }, pgn);
       await page.waitForTimeout(100);
       await page.screenshot({ path: resolve(output, `states-390-${label}.png`), fullPage: false });
+    }
+  }
+  for (const scheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme: scheme });
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      for (const example of (ngn ? ['ngn'] : ['demo', 'ngn'])) {
+        await page.goto(`${origin}/web/examples/${example}/`);
+        if (example === 'demo' || ngn) {
+          for (const el of await page.locator('rungine-viewer').all()) await el.locator('.square').first().waitFor();
+        }
+        else await page.getByText('No game loaded.').first().waitFor();
+        await page.waitForTimeout(100);
+        await page.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth, null, { timeout: 5000 }).catch(async error => { console.log(await page.locator('rungine-viewer').first().evaluate(el => ({ host: el.getBoundingClientRect().toJSON(), viewer: el.shadowRoot.querySelector('.viewer').getBoundingClientRect().toJSON(), board: el.shadowRoot.querySelector('.board')?.getBoundingClientRect().toJSON(), nav: el.shadowRoot.querySelector('nav')?.getBoundingClientRect().toJSON(), body: document.body.scrollWidth }))); throw error; });
+        const colors = await page.locator('rungine-viewer').first().locator('.viewer').evaluate(el => getComputedStyle(el).backgroundColor);
+        assert.equal(colors, scheme === 'dark' ? 'rgb(24, 37, 33)' : 'rgb(255, 253, 248)');
+        const name = `${example}-${width}-${scheme}.png`;
+        await page.screenshot({ path: resolve(output, name), fullPage: false });
+        report.screenshots.push(name);
+      }
     }
   }
   assert.deepEqual(report.errors, []);
