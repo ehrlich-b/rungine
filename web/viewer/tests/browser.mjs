@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { readFile, mkdir, writeFile } from 'node:fs/promises';
+import { readFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { resolve, extname, sep } from 'node:path';
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
@@ -28,9 +28,13 @@ const server = createServer(async (req, res) => {
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const origin = `http://127.0.0.1:${server.address().port}`;
 let browser;
+let browserTmp;
 const report = { authenticNGNReplay: ngn, bundleBytes: (await readFile('web/viewer/rungine-viewer.js')).length, games: [], scrolling: [], screenshots: [], errors: [], externalRequests: [], dialogs: [] };
 assert(report.bundleBytes < 200000);
 try {
+  // Keep Chromium's Unix socket below its path limit even with a long TMPDIR.
+  browserTmp = await mkdtemp('/work/cache/rungine-browser-');
+  process.env.TMPDIR = browserTmp;
   // The shared cache's installed Chromium is used explicitly; no browser download.
   browser = await chromium.launch({ headless: true, executablePath: '/work/cache/ms-playwright/chromium-1248/chrome-linux64/chrome', args: ['--no-sandbox'] });
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
@@ -192,5 +196,6 @@ try {
   await writeFile(resolve(output, ngn ? 'ngn-replay.json' : 'browser.json'), JSON.stringify(report, null, 2) + '\n');
 } finally {
   if (browser) await browser.close();
+  if (browserTmp) await rm(browserTmp, { recursive: true, force: true });
   await new Promise(r => server.close(r));
 }
