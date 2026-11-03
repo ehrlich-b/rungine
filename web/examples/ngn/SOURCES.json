@@ -5,25 +5,31 @@
       "white": "NGN",
       "black": "Black Marlin 9.0",
       "video": "/media/ngn/ngn-vs-black-marlin.mp4",
-      "source": "rig:/home/ehrli/ngn-data/claim-v4-20261016/attempt-002/screen/games/Black Marlin 9.0-26-white.json",
       "reportedSourceSHA256Prefix": "1169662b",
       "expectedPlies": 97,
       "pgn": "ngn-vs-black-marlin.pgn",
-      "sha256": null,
-      "status": "Original score unavailable; original JSON hash recovered from October screen manifest",
-      "sourceSHA256": "1169662b76031db5489eff2323bda87451e794f58f946782afc718784d8b9b4a"
+      "sha256": "730a3739a26b14b1b51b4299a6f701c89ac6dee74607798145e89fc37391a30f",
+      "status": "Verified original video-render input",
+      "originalSource": "rig:/home/ehrli/ngn-data/claim-v4-20261016/attempt-002/screen/games/Black Marlin 9.0-26-white.json",
+      "originalSourceSHA256": "1169662b76031db5489eff2323bda87451e794f58f946782afc718784d8b9b4a",
+      "source": "/work/lanes/.scratch/ngn-provenance/ngn-vs-black-marlin.pgn",
+      "sourceSHA256": "730a3739a26b14b1b51b4299a6f701c89ac6dee74607798145e89fc37391a30f",
+      "provenance": "Exact PGN rendered by replay.py and compose.py alongside the source file for the NGN rating screen, 10+0.1, 2026.10.19."
     },
     {
       "white": "NGN",
       "black": "Berserk 12",
       "video": "/media/ngn/ngn-vs-berserk.mp4",
-      "source": "rig:/home/ehrli/ngn-data/claim-v4-20261016/attempt-002/screen/games/Berserk 12-01-white.json",
       "reportedSourceSHA256Prefix": "221dcf06",
       "expectedPlies": 153,
       "pgn": "ngn-vs-berserk.pgn",
-      "sha256": null,
-      "status": "Original score unavailable; original JSON hash recovered from October screen manifest",
-      "sourceSHA256": "221dcf06d18c18c42148eb43c3324ace0e45d83bd0cb5be65a8f027da14f4fd1"
+      "sha256": "fffd16a9754bc12bcbe5d3fc88661e030d452909ed0a76920d4c483490b66200",
+      "status": "Verified original video-render input",
+      "originalSource": "rig:/home/ehrli/ngn-data/claim-v4-20261016/attempt-002/screen/games/Berserk 12-01-white.json",
+      "originalSourceSHA256": "221dcf06d18c18c42148eb43c3324ace0e45d83bd0cb5be65a8f027da14f4fd1",
+      "source": "/work/lanes/.scratch/ngn-provenance/ngn-vs-berserk.pgn",
+      "sourceSHA256": "fffd16a9754bc12bcbe5d3fc88661e030d452909ed0a76920d4c483490b66200",
+      "provenance": "Exact PGN rendered by replay.py and compose.py alongside the source file for the NGN rating screen, 10+0.1, 2026.10.19."
     }
   ],
   "sourceHashEvidence": {
@@ -31,7 +37,7 @@
     "commit": "bd2a55e92d806dd5927a2970d847e05285c90c6e",
     "path": "experiments/2026-10-19-session118-results/screen/analysis.json",
     "sha256": "20794640e6b904f9bca576dedac064cd9963c06a1af6397f0451d96342a404eb",
-    "note": "The October screen manifest records the hashes of the original rig game JSONs; the scores themselves are still unavailable.",
+    "note": "The October screen manifest preserves the hashes of the original rig game JSONs; the PGNs are the verified video-render inputs.",
     "copy": "screen-analysis.json"
   }
 }

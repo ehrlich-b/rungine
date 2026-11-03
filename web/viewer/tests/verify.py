@@ -37,29 +37,48 @@ elif mode == "source-hashes":
     assert re.fullmatch(r"[0-9a-f]{40}", evidence["commit"])
     manifest = json.loads(raw)
     for game in sources["games"]:
-        name = game["source"].rsplit("/", 1)[1].removesuffix(".json")
-        assert game["source"] == "rig:" + manifest["GameDirectory"] + "/" + name + ".json"
-        assert game["sourceSHA256"] == manifest["Games"][name]
-        assert game["sourceSHA256"].startswith(game["reportedSourceSHA256Prefix"])
-        assert re.fullmatch(r"[0-9a-f]{64}", game["sourceSHA256"])
-        print(json.dumps({"source": game["source"], "sourceSHA256": game["sourceSHA256"], "manifest": evidence}))
+        name = game["originalSource"].rsplit("/", 1)[1].removesuffix(".json")
+        assert game["originalSource"] == "rig:" + manifest["GameDirectory"] + "/" + name + ".json"
+        assert game["originalSourceSHA256"] == manifest["Games"][name]
+        assert game["originalSourceSHA256"].startswith(game["reportedSourceSHA256Prefix"])
+        assert re.fullmatch(r"[0-9a-f]{64}", game["originalSourceSHA256"])
+        print(json.dumps({"source": game["originalSource"], "sourceSHA256": game["originalSourceSHA256"], "manifest": evidence}))
 elif mode == "sources":
     sources = json.loads((root / "web/examples/ngn/SOURCES.json").read_text())
     assert len(sources["games"]) == 2
+    expected = {
+        "ngn-vs-black-marlin.pgn": "730a3739a26b14b1b51b4299a6f701c89ac6dee74607798145e89fc37391a30f",
+        "ngn-vs-berserk.pgn": "fffd16a9754bc12bcbe5d3fc88661e030d452909ed0a76920d4c483490b66200",
+    }
+    assert {game["pgn"] for game in sources["games"]} == set(expected)
     for game in sources["games"]:
         path = root / "web/examples/ngn" / game["pgn"]
         assert path.is_file(), f"Missing original game score: {path}; source: {game['source']}"
         actual = hashlib.sha256(path.read_bytes()).hexdigest()
-        assert game["sha256"] == actual, "PGN provenance hash mismatch"
+        assert game["sha256"] == game["sourceSHA256"] == expected[game["pgn"]] == actual, "PGN provenance hash mismatch"
         assert re.fullmatch(r"[0-9a-f]{64}", game["sha256"])
         assert re.fullmatch(r"[0-9a-f]{64}", game.get("sourceSHA256", "")), "Missing full original source hash"
-        assert game["sourceSHA256"].startswith(game["reportedSourceSHA256Prefix"]), "Original source identity mismatch"
+        assert game["originalSourceSHA256"].startswith(game["reportedSourceSHA256Prefix"]), "Original source identity mismatch"
         oracle = json.loads(subprocess.check_output(["go", "run", "./web/viewer/tests/oracle", str(path)], text=True))
         assert oracle["tags"]["White"].upper() == "NGN"
         assert oracle["tags"]["Black"] == game["black"]
         assert oracle["tags"]["Result"] == "1-0"
+        assert oracle["tags"]["Date"] == "2026.10.19"
+        assert oracle["tags"]["Event"] == "NGN rating screen, 10+0.1"
         assert len(oracle["positions"]) - 1 == game["expectedPlies"]
         print(json.dumps({"pgn": str(path), "sha256": actual, "source": game["source"]}))
+elif mode == "render-inputs":
+    directory = root / "web/examples/ngn"
+    sources = json.loads((directory / "SOURCES.json").read_text())
+    for game in sources["games"]:
+        source = Path(game["source"])
+        assert str(source) == "/work/lanes/.scratch/ngn-provenance/" + game["pgn"]
+        original = source.read_bytes()
+        assert original == (directory / game["pgn"]).read_bytes()
+        assert hashlib.sha256(original).hexdigest() == game["sha256"] == game["sourceSHA256"]
+        for detail in ["replay.py", "compose.py", "10+0.1", "2026.10.19"]:
+            assert detail in game["provenance"]
+        print(json.dumps({"source": str(source), "sha256": game["sha256"], "provenance": game["provenance"], "byteIdentical": True}))
 elif mode == "license":
     text = (root / "LICENSE").read_text()
     for fragment in ["MIT License", "Copyright (c) 2026 Bryan Ehrlich", "Permission is hereby granted, free of charge", 'THE SOFTWARE IS PROVIDED "AS IS"', "OUT OF OR IN CONNECTION WITH THE SOFTWARE"]:
@@ -80,8 +99,10 @@ elif mode == "headless":
     for path in (root / "web/viewer/src").iterdir():
         text = path.read_text()
         assert not re.search(r"\b(?:alert|prompt|confirm|showModal|showOpenFilePicker|showSaveFilePicker)\s*\(", text)
-    report = json.loads((root.parent / "evidence/browser/browser.json").read_text())
-    assert report["dialogs"] == [] and report["errors"] == []
+    for name in ["browser.json", "ngn-replay.json"]:
+        report = json.loads((root.parent / "evidence/browser" / name).read_text())
+        assert report["dialogs"] == [] and report["errors"] == []
+        assert report["externalRequests"] == []
     print("Browser recorded zero dialogs or page errors; viewer has no dialog calls; missing inputs reported inline")
 else:
     raise SystemExit("Unknown verification mode")

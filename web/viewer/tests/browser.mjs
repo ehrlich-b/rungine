@@ -171,12 +171,9 @@ try {
     await page.emulateMedia({ colorScheme: scheme });
     for (const [width, height] of [[1440, 900], [390, 844]]) {
       await page.setViewportSize({ width, height });
-      for (const example of (ngn ? ['ngn'] : ['demo', 'ngn'])) {
+      for (const example of (ngn ? ['ngn'] : ['demo'])) {
         await page.goto(`${origin}/web/examples/${example}/`);
-        if (example === 'demo' || ngn) {
-          for (const el of await page.locator('rungine-viewer').all()) await el.locator('.square').first().waitFor();
-        }
-        else await page.getByText('No game loaded.').first().waitFor();
+        for (const el of await page.locator('rungine-viewer').all()) await el.locator('.square').first().waitFor();
         await page.waitForTimeout(100);
         await page.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth, null, { timeout: 5000 }).catch(async error => { console.log(await page.locator('rungine-viewer').first().evaluate(el => ({ host: el.getBoundingClientRect().toJSON(), viewer: el.shadowRoot.querySelector('.viewer').getBoundingClientRect().toJSON(), board: el.shadowRoot.querySelector('.board')?.getBoundingClientRect().toJSON(), nav: el.shadowRoot.querySelector('nav')?.getBoundingClientRect().toJSON(), body: document.body.scrollWidth }))); throw error; });
         const colors = await page.locator('rungine-viewer').first().locator('.viewer').evaluate(el => getComputedStyle(el).backgroundColor);

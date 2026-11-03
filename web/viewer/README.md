@@ -45,17 +45,15 @@ python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
 Open `/web/examples/demo/` for an annotated demonstration. `/web/examples/ngn/`
-records the two requested NGN games; their original scores must be supplied
-before that example can replay them. No demonstration is labeled as an NGN game.
+replays NGN's wins against Black Marlin 9.0 and Berserk 12 from October 19, 2026.
 
-Record each original score's full `sourceSHA256` and the exported PGN's `sha256`
-in `SOURCES.json`. The original JSON hashes have been recovered from the October
-screen manifest identified by `sourceHashEvidence`; the game scores are still
-needed. The source hash must match the recorded identity prefix.
+`SOURCES.json` records each video-render input's path, SHA-256 and provenance,
+alongside the original JSON identities from the October screen manifest. The
+committed PGNs preserve the verified inputs byte for byte.
 Run `python3 web/viewer/tests/verify.py sources` to check provenance and game
 identities. `node web/viewer/tests/browser.mjs --ngn` then replays both viewers
 on the NGN example itself and captures it at desktop and phone sizes in both
-system themes. Missing original scores fail this command. Without `--ngn`,
+system themes. Missing or altered scores fail verification. Without `--ngn`,
 the browser suite exercises the separate demonstration and special-move fixtures.
 
 The board, piece drawing, evaluation bar and move list are the same Svelte
