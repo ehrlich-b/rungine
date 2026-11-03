@@ -38,10 +38,11 @@ transposition table plus engine and Go runtime memory.
 
 NGN is pinned to `github.com/ehrlich-b/ngn` commit
 `bd2a55e92d806dd5927a2970d847e05285c90c6e` (2026-11-02).
-`third_party/ngn/SOURCE.json` records SHA-256 hashes of every unmodified
+`third_party/ngn/SOURCE.json` records SHA-256 hashes of every
 vendored input: the portable engine package, internal support packages,
-embedded network, module file and license notices. The source subset has no
-external module dependencies. Its original native assembly implementations
+embedded network, module file and license notices. Engine code and network data are unmodified. Trailing spaces in the bundled
+ODbL notice were normalized; its original upstream hash is also recorded.
+The source subset has no external module dependencies. Its original native assembly implementations
 remain available but are excluded by Go's platform selection in this build.
 The new browser adapter is `third_party/ngn/cmd/rungine-browser/main_js.go`.
 NGN's GPLv3 license and upstream third-party notices are in that directory's

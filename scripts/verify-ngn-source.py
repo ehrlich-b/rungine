@@ -9,4 +9,4 @@ manifest = json.loads((root / 'SOURCE.json').read_text())
 assert (root / 'UPSTREAM_COMMIT').read_text().strip() == manifest['commit']
 for name, expected in manifest['sha256'].items():
     assert hashlib.sha256((root / name).read_bytes()).hexdigest() == expected, name
-print(f"Verified {len(manifest['sha256'])} unchanged NGN inputs at {manifest['commit']}")
+print(f"Verified {len(manifest['sha256'])} NGN inputs ({len(manifest.get('normalizations', {}))} notice whitespace normalization) at {manifest['commit']}")

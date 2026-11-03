@@ -6,7 +6,7 @@
     "LICENSES/ChessTrainingSets-MIT.txt": "c890afdc17439cc9fd10286fd57917bfcf782095b113e37acd28da0525351fb3",
     "LICENSES/CounterGo-GPL.txt": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
     "LICENSES/Go-LICENSE.txt": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
-    "LICENSES/ODbL-1.0.txt": "607680718977f6f6c9607972afd98f208573f19251315ed1362a8589b51beaf5",
+    "LICENSES/ODbL-1.0.txt": "1bac981ac10572b43afb12ec6538908068f2ec169f2e2d41380b35ec653fd5c5",
     "LICENSES/Rodent-V-GPL.txt": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "LICENSES/Stockfish-GPL.txt": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "LICENSES/TRAINING-DATA.txt": "94d95c1f397efbd9c82c1423e1ab40cd8e0da6fef248e4c08975478c26ff1b6a",
@@ -65,5 +65,11 @@
     "go.mod": "93691f7adb3ed0ed7e0ebc88b5aa433707b38f7565373ce0853d6a572ed52d46",
     "internal/history/history.go": "2c7f9599e311e68a96705263f0116a7f43bb6cb8e6947149af42f7e89f7effa4",
     "internal/sliderray/ray.go": "c4ea0f8e25681cef91fe0f821d857bd6b5de73832957a8cc02b48c70856d57cb"
+  },
+  "normalizations": {
+    "LICENSES/ODbL-1.0.txt": {
+      "upstream_sha256": "607680718977f6f6c9607972afd98f208573f19251315ed1362a8589b51beaf5",
+      "change": "Strip trailing spaces and tabs from each line; preserve notice text."
+    }
   }
 }
