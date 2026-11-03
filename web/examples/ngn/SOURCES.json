@@ -10,7 +10,8 @@
       "expectedPlies": 97,
       "pgn": "ngn-vs-black-marlin.pgn",
       "sha256": null,
-      "status": "Original score unavailable; no PGN reconstructed"
+      "status": "Original score unavailable; original JSON hash recovered from October screen manifest",
+      "sourceSHA256": "1169662b76031db5489eff2323bda87451e794f58f946782afc718784d8b9b4a"
     },
     {
       "white": "NGN",
@@ -21,7 +22,16 @@
       "expectedPlies": 153,
       "pgn": "ngn-vs-berserk.pgn",
       "sha256": null,
-      "status": "Original score unavailable; no PGN reconstructed"
+      "status": "Original score unavailable; original JSON hash recovered from October screen manifest",
+      "sourceSHA256": "221dcf06d18c18c42148eb43c3324ace0e45d83bd0cb5be65a8f027da14f4fd1"
     }
-  ]
+  ],
+  "sourceHashEvidence": {
+    "repository": "ngn",
+    "commit": "bd2a55e92d806dd5927a2970d847e05285c90c6e",
+    "path": "experiments/2026-10-19-session118-results/screen/analysis.json",
+    "sha256": "20794640e6b904f9bca576dedac064cd9963c06a1af6397f0451d96342a404eb",
+    "note": "The October screen manifest records the hashes of the original rig game JSONs; the scores themselves are still unavailable.",
+    "copy": "screen-analysis.json"
+  }
 }

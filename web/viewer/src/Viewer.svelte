@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import type { Writable } from 'svelte/store';
   import Board from '../../../frontend/src/components/Board.svelte';
   import AnalysisMoves from '../../../frontend/src/components/AnalysisMoves.svelte';
@@ -44,11 +44,21 @@
   });
   $effect(() => {
     if (!game) return;
+    void width; // Recenter the selection when responsive move rows reflow.
     host.dispatchEvent(new CustomEvent('rungine-position', { detail: { ply, fen }, bubbles: true, composed: true }));
-    if (list) {
-      const current = list.querySelector<HTMLElement>('.current');
-      if (current) list.scrollTop = Math.max(0, current.offsetTop - list.offsetTop - list.clientHeight / 2);
-    }
+    let cancelled = false;
+    // Selection classes update with the DOM; scroll the shared component's
+    // overflow container after that update without moving the surrounding page.
+    tick().then(() => {
+      if (cancelled || !list) return;
+      const moves = list.querySelector<HTMLElement>('.moves');
+      const current = moves?.querySelector<HTMLElement>('.current');
+      if (!moves || !current) return;
+      const selected = current.getBoundingClientRect();
+      const viewport = moves.getBoundingClientRect();
+      moves.scrollTop += selected.top - viewport.top - moves.clientTop - (moves.clientHeight - selected.height) / 2;
+    });
+    return () => { cancelled = true; };
   });
   function go(next: number) { playing = false; ply = Math.max(0, Math.min(game?.history.length ?? 0, next)); }
   function key(event: KeyboardEvent) {

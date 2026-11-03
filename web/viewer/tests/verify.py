@@ -28,6 +28,21 @@ elif mode == "reuse":
         assert f"frontend/src/components/{component}.svelte" in text
     assert git("diff", "a20a192", "HEAD", "--", "frontend/src") == "", "Desktop component sources changed"
     print("Shared Svelte Board, Piece, AnalysisMoves and EvalBar compiled into the standalone bundle; desktop source unchanged")
+elif mode == "source-hashes":
+    directory = root / "web/examples/ngn"
+    sources = json.loads((directory / "SOURCES.json").read_text())
+    evidence = sources["sourceHashEvidence"]
+    raw = (directory / evidence["copy"]).read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == evidence["sha256"]
+    assert re.fullmatch(r"[0-9a-f]{40}", evidence["commit"])
+    manifest = json.loads(raw)
+    for game in sources["games"]:
+        name = game["source"].rsplit("/", 1)[1].removesuffix(".json")
+        assert game["source"] == "rig:" + manifest["GameDirectory"] + "/" + name + ".json"
+        assert game["sourceSHA256"] == manifest["Games"][name]
+        assert game["sourceSHA256"].startswith(game["reportedSourceSHA256Prefix"])
+        assert re.fullmatch(r"[0-9a-f]{64}", game["sourceSHA256"])
+        print(json.dumps({"source": game["source"], "sourceSHA256": game["sourceSHA256"], "manifest": evidence}))
 elif mode == "sources":
     sources = json.loads((root / "web/examples/ngn/SOURCES.json").read_text())
     assert len(sources["games"]) == 2

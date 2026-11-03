@@ -28,7 +28,7 @@ const server = createServer(async (req, res) => {
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const origin = `http://127.0.0.1:${server.address().port}`;
 let browser;
-const report = { authenticNGNReplay: ngn, bundleBytes: (await readFile('web/viewer/rungine-viewer.js')).length, games: [], screenshots: [], errors: [], externalRequests: [], dialogs: [] };
+const report = { authenticNGNReplay: ngn, bundleBytes: (await readFile('web/viewer/rungine-viewer.js')).length, games: [], scrolling: [], screenshots: [], errors: [], externalRequests: [], dialogs: [] };
 assert(report.bundleBytes < 200000);
 try {
   // The shared cache's installed Chromium is used explicitly; no browser download.
@@ -116,13 +116,55 @@ try {
     await extra.getByRole('button', { name: 'Last move', exact: true }).click();
     assert.equal(await extra.locator('[data-ply]').getAttribute('data-ply'), '1');
     await extra.evaluate(el => el.remove());
-    // Zero, one and overflowing move list, with long participant names.
-    await page.setViewportSize({ width: 390, height: 844 });
+    // Exercise the inner scroll viewport with enough moves to overflow at both
+    // responsive widths. No authentic game score is substituted by this fixture.
     await page.goto(origin + '/web/examples/demo/');
-    for (const [label, pgn] of [['zero', '[White "White participant with a very long engine build name"]\n[Black "Black participant with a very long engine build name"]\n\n*'], ['one', '1. e4 *'], ['many', await readFile('web/examples/demo/game.pgn', 'utf8')]]) {
-      await viewer.evaluate((el, pgn) => { el.removeAttribute('src'); el.pgn = pgn; }, pgn);
-      await page.waitForTimeout(100);
-      await page.screenshot({ path: resolve(output, `states-390-${label}.png`), fullPage: false });
+    const longPGN = await readFile('web/viewer/tests/fixtures/long.pgn', 'utf8');
+    await viewer.evaluate((el, pgn) => { el.removeAttribute('src'); el.pgn = pgn; }, longPGN);
+    await viewer.locator('.square').first().waitFor();
+    const visibleSelection = async () => {
+      await page.waitForFunction(() => {
+        const moves = document.querySelector('rungine-viewer').shadowRoot.querySelector('.moves');
+        const current = moves?.querySelector('.current');
+        if (!current) return false;
+        const a = current.getBoundingClientRect(), b = moves.getBoundingClientRect();
+        return a.top >= b.top && a.bottom <= b.bottom;
+      });
+    };
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await viewer.getByRole('button', { name: 'Last move', exact: true }).click();
+      await visibleSelection();
+      const bounds = await viewer.locator('.moves').evaluate(el => ({ scrollTop: el.scrollTop, height: el.clientHeight, contentHeight: el.scrollHeight, wrapperScrollTop: el.parentElement.scrollTop }));
+      assert(bounds.scrollTop > 0 && bounds.contentHeight > bounds.height);
+      assert.equal(bounds.wrapperScrollTop, 0);
+      assert.equal(await viewer.locator('[data-ply]').getAttribute('data-ply'), '160');
+      // Frame the move list in the screenshot; the component itself must only
+      // scroll its own content, never jump the embedding page during playback.
+      await viewer.locator('.moves').scrollIntoViewIfNeeded();
+      const selected = await viewer.locator('.current').boundingBox();
+      assert(selected.y >= 0 && selected.y + selected.height <= height);
+      await page.screenshot({ path: resolve(output, `scroll-${width}.png`), fullPage: false });
+      await viewer.getByRole('button', { name: 'Previous move', exact: true }).click();
+      await visibleSelection();
+      await viewer.getByRole('button', { name: 'First move', exact: true }).click();
+      await viewer.getByRole('button', { name: 'Next move', exact: true }).click();
+      await visibleSelection();
+      assert.equal(await viewer.locator('.moves').evaluate(el => el.scrollTop), 0);
+      report.scrolling.push({ width, finalSelectedPly: 160, ...bounds, firstSelectedVisible: true });
+      // Zero, one, eight rows, the 210px viewport limit and overflow; use long
+      // participant names in every state at both required capture sizes.
+      const headers = longPGN.split('\n\n')[0] + '\n\n';
+      for (const [label, count] of [['zero', 0], ['one', 1], ['eight', 8], ['limit', 24], ['many', 80]]) {
+        const moves = Array.from({ length: count }, (_, i) => `${i + 1}. ${i % 2 ? 'Ng1 Ng8' : 'Nf3 Nf6'}`).join(' ');
+        const pgn = headers + (label === 'one' ? '1. e4' : moves) + ' *';
+        await viewer.evaluate((el, pgn) => { el.removeAttribute('src'); el.pgn = pgn; }, pgn);
+        await viewer.locator('.square').first().waitFor();
+        await page.waitForTimeout(100);
+        await page.screenshot({ path: resolve(output, `states-${width}-${label}.png`), fullPage: false });
+      }
+      await viewer.evaluate((el, pgn) => { el.pgn = pgn; }, longPGN);
+      await viewer.locator('.square').first().waitFor();
     }
   }
   for (const scheme of ['light', 'dark']) {

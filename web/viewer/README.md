@@ -49,7 +49,9 @@ records the two requested NGN games; their original scores must be supplied
 before that example can replay them. No demonstration is labeled as an NGN game.
 
 Record each original score's full `sourceSHA256` and the exported PGN's `sha256`
-in `SOURCES.json`. The source hash must match the recorded identity prefix.
+in `SOURCES.json`. The original JSON hashes have been recovered from the October
+screen manifest identified by `sourceHashEvidence`; the game scores are still
+needed. The source hash must match the recorded identity prefix.
 Run `python3 web/viewer/tests/verify.py sources` to check provenance and game
 identities. `node web/viewer/tests/browser.mjs --ngn` then replays both viewers
 on the NGN example itself and captures it at desktop and phone sizes in both
