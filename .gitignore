@@ -9,3 +9,5 @@ frontend/package.json.md5
 /rungine-tournament
 
 .local-v0/
+frontend/public/engine/ngn.wasm
+frontend/public/engine/wasm_exec.js

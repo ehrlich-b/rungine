@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import BrowserAnalysis from '../components/analysis/BrowserAnalysis.svelte';
+  import type { EngineLine } from '../lib/browserEngine';
   import Board from '../components/Board.svelte';
   import EvalBar from '../components/EvalBar.svelte';
   import AnalysisMoves from '../components/AnalysisMoves.svelte';
@@ -9,6 +11,8 @@
   import { savePGN } from '../lib/files';
   import { returnToGame } from '../lib/gameSource';
 
+  const desktop = Boolean((window as any).go?.main?.App);
+  let browserLine = $state<EngineLine | null>(null);
   let selected = $state<string | null>(null), legalMoves = $state<string[]>([]), error = $state('');
   let fenDraft = $state(STARTING_FEN), pgnDraft = $state(''), importOpen = $state(false);
   let previewLine = $state<string[] | null>(null);
@@ -18,11 +22,19 @@
   let boardSize = $state(48), legalRequest = 0;
   let lastPositionKey = '';
   let moveQueue: Promise<void> = Promise.resolve();
+  let showAllTabs = $state(false);
+  let visibleTabs = $derived.by(() => {
+    const tabs = $analysisTabs.tabs;
+    if (showAllTabs || tabs.length <= 8) return tabs;
+    const first = tabs.slice(0, 8);
+    const active = tabs.find(item => item.id === $analysisTabs.activeId);
+    return active && !first.includes(active) ? [...first.slice(0, 7), active] : first;
+  });
   let tab = $derived(activeAnalysisTab($analysisTabs));
   let node = $derived(tab?.nodes[tab.currentId]);
   let path = $derived(tab ? pathTo(tab) : []);
   let moves = $derived(path.map((item) => item.uci));
-  let previewArrows = $derived.by<Arrow[]>(() => { const move = previewLine?.[0]; const arrow = move ? uciToArrow(move, 'var(--accent)', 1) : null; return arrow ? [arrow] : []; });
+  let previewArrows = $derived.by<Arrow[]>(() => { const move = previewLine?.[0] ?? browserLine?.pv[0]; const arrow = move ? uciToArrow(move, 'var(--accent)', 1) : null; return arrow ? [arrow] : []; });
   let shownFen = $derived(previewIndex > 0 ? previewFens[previewIndex] ?? node?.fen : node?.fen);
   let shownMove = $derived(previewIndex > 0 ? previewLine?.[previewIndex - 1] ?? null : node?.uci || null);
 
@@ -128,10 +140,11 @@
 
 <section class="analysis-page">
   <div class="tabbar">
-    {#each $analysisTabs.tabs as item (item.id)}
-      <button class:active={item.id === $analysisTabs.activeId} onclick={() => analysisTabs.update((ws) => ({...ws,activeId:item.id}))}>{item.title}</button>
+    {#each visibleTabs as item (item.id)}
+      <button class="tab-title" title={item.title} class:active={item.id === $analysisTabs.activeId} onclick={() => analysisTabs.update((ws) => ({...ws,activeId:item.id}))}>{item.title}</button>
       {#if $analysisTabs.tabs.length > 1}<button class="close" aria-label="Close {item.title}" onclick={() => closeAnalysis(item.id)}>×</button>{/if}
     {/each}
+    {#if visibleTabs.length < $analysisTabs.tabs.length}<button class="more-tabs" onclick={() => showAllTabs=true}>+{$analysisTabs.tabs.length-visibleTabs.length} more</button>{:else if showAllTabs}<button class="more-tabs" onclick={() => showAllTabs=false}>Less</button>{/if}
     <button class="new" aria-label="New analysis" onclick={() => openAnalysis({title:`Analysis ${$analysisTabs.tabs.length + 1}`,fen:STARTING_FEN})}>+</button>
   </div>
   {#if tab && node}
@@ -148,17 +161,17 @@
         {#if previewLine}<div class="preview"><button aria-label="Previous preview move" onclick={() => previewIndex=Math.max(0,previewIndex-1)}>←</button><span>{previewIndex}/{previewLine.length}</span><button aria-label="Next preview move" onclick={() => previewIndex=Math.min(previewFens.length-1,previewIndex+1)}>→</button><button onclick={clearPreview}>Back</button></div>{/if}
         <div class="under-board"><button onclick={() => updateTab((t)=>({...t,currentId:'root'}))}>Start</button><code>{node.fen}</code></div>
       </div>
-      <div class="side-column"><div class="move-card"><AnalysisMoves {tab} onSelect={(id) => updateTab((t)=>({...t,currentId:id}))} /></div>{#key tab.id}<AnalysisEngines fen={node.fen} rootFen={tab.rootFen} {moves} analysisKey={tab.id} onKeepLine={keepLine} onPreviewLine={setPreview} onEvaluation={(value) => evaluation=value} />{/key}</div>
+      <div class="side-column"><div class="move-card"><AnalysisMoves {tab} onSelect={(id) => updateTab((t)=>({...t,currentId:id}))} /></div>{#if !desktop}<BrowserAnalysis fen={shownFen ?? node.fen} onLine={(value) => { browserLine=value; evaluation=value; }} />{:else}{#key tab.id}<AnalysisEngines fen={node.fen} rootFen={tab.rootFen} {moves} analysisKey={tab.id} onKeepLine={keepLine} onPreviewLine={setPreview} onEvaluation={(value) => evaluation=value} />{/key}{/if}</div>
     </div>
   {/if}
-  {#if promotion}<div class="promotion" role="dialog" aria-label="Promote"><div>{#each promotion.moves as move}<button onclick={() => { const chosen=move; promotion=null; queueMove(chosen); }}>{({q:'Queen',r:'Rook',b:'Bishop',n:'Knight'} as Record<string,string>)[move[4]]}</button>{/each}<button onclick={() => promotion=null}>Cancel</button></div></div>{/if}
+  {#if promotion}<div class="promotion" role="group" aria-label="Promote"><div>{#each promotion.moves as move}<button onclick={() => { const chosen=move; promotion=null; queueMove(chosen); }}>{({q:'Queen',r:'Rook',b:'Bishop',n:'Knight'} as Record<string,string>)[move[4]]}</button>{/each}<button onclick={() => promotion=null}>Cancel</button></div></div>{/if}
 </section>
 
 <style>
-  .analysis-page{container-type:inline-size;display:flex;flex-direction:column;gap:10px;min-height:100%}.tabbar{display:flex;align-items:stretch;overflow-x:auto;border-bottom:1px solid var(--border)}.tabbar button{border:0;border-radius:0;background:transparent;white-space:nowrap}.tabbar button.active{color:var(--accent);box-shadow:inset 0 -2px var(--accent)}.tabbar .close{margin-left:-9px;padding-inline:7px;color:var(--text-muted)}.tabbar .new{font-size:1.15rem}.toolbar{display:flex;gap:6px;align-items:center}.spacer{flex:1}.turn{font-weight:700;color:var(--text-secondary)}
+  .analysis-page{container-type:inline-size;display:flex;flex-direction:column;gap:10px;min-height:100%}.tabbar{display:flex;align-items:stretch;overflow-x:auto;border-bottom:1px solid var(--border)}.tabbar button{border:0;border-radius:0;background:transparent;white-space:nowrap}.tabbar button.active{color:var(--accent);box-shadow:inset 0 -2px var(--accent)}.tabbar .tab-title{max-width:200px;overflow:hidden;text-overflow:ellipsis;flex-shrink:0}.tabbar .more-tabs{position:sticky;right:30px;background:var(--surface-1);flex-shrink:0}.tabbar .close{flex-shrink:0;margin-left:-9px;padding-inline:7px;color:var(--text-muted)}.tabbar .new{font-size:1.15rem}.toolbar{display:flex;gap:6px;align-items:center}.spacer{flex:1}.turn{font-weight:700;color:var(--text-secondary)}
   .importer{display:grid;grid-template-columns:minmax(280px,1fr) auto;gap:7px;padding:10px;background:var(--surface-1);border:1px solid var(--border);border-radius:var(--radius-sm)}.importer label{display:grid;grid-template-columns:34px 1fr;gap:7px;align-items:center}.importer textarea{resize:vertical}.error{color:var(--danger);padding:5px 8px;border-left:3px solid var(--danger)}
   .workspace{display:grid;grid-template-columns:minmax(300px,530px) minmax(280px,1fr);gap:14px;align-items:start;min-width:0}.board-column{min-width:0;width:100%}.board-row{display:flex;gap:6px;justify-content:center}.preview{display:flex;align-items:center;justify-content:center;gap:7px;margin-top:6px}.preview span{min-width:34px;text-align:center;color:var(--text-muted)}.under-board{display:flex;width:100%;gap:8px;align-items:center;margin-top:7px}.under-board code{color:var(--text-muted);font-size:.7rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.side-column{display:flex;flex-direction:column;gap:10px;min-width:0}.move-card{border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-1)}
-  .promotion{position:fixed;inset:0;background:rgba(0,0,0,.42);display:grid;place-items:center;z-index:20}.promotion>div{display:flex;gap:6px;padding:12px;background:var(--surface-1);border:1px solid var(--border);border-radius:var(--radius-md)}
+  .promotion{display:flex;justify-content:center}.promotion>div{display:flex;gap:6px;padding:12px;background:var(--surface-1);border:1px solid var(--border);border-radius:var(--radius-md)}
   @container(max-width:820px){.workspace{grid-template-columns:minmax(0,1fr)}.board-column{max-width:548px;margin-inline:auto}}
   @media(max-width:520px){.toolbar{overflow-x:auto}.importer{grid-template-columns:minmax(0,1fr)}.importer label{grid-template-columns:1fr}.analysis-page{min-width:0}}
 </style>

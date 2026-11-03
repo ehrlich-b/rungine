@@ -1,0 +1,68 @@
+import { test, expect } from '@playwright/test';
+import { Chess } from 'chess.js';
+
+const positions = [
+  { name: 'white back rank mate', fen: '6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1', bestmove: 'd1d8' },
+  { name: 'black back rank mate', fen: '3r2k1/5ppp/8/8/8/8/5PPP/6K1 b - - 0 1', bestmove: 'd8d1' },
+  { name: 'only legal check evasion', fen: '4k3/8/8/8/8/8/4q3/3RK3 w - - 0 1', bestmove: 'e1e2' },
+];
+
+for (const position of positions) test(`UCI worker bestmove: ${position.name}`, async ({ page }) => {
+  await page.goto('/#/analyze');
+  const lines = await page.evaluate(async ({ fen }) => {
+    return new Promise<string[]>((resolve, reject) => {
+      const worker = new Worker('/engine/ngn-worker.js');
+      const lines: string[] = [];
+      const timeout = setTimeout(() => { worker.terminate(); reject(new Error(lines.join('\n'))); }, 20000);
+      worker.onerror = e => reject(new Error(e.message));
+      worker.onmessage = ({ data }) => {
+        lines.push(data);
+        if (data.startsWith('bestmove ')) { clearTimeout(timeout); worker.postMessage('quit'); resolve(lines); }
+      };
+      worker.postMessage('uci'); worker.postMessage('isready');
+      worker.postMessage(`position fen ${fen}`); worker.postMessage('go depth 4');
+    });
+  }, position);
+  expect(lines).toContain('uciok'); expect(lines).toContain('readyok');
+  expect(lines.at(-1)).toBe(`bestmove ${position.bestmove}`);
+  expect(lines.some(line => /^info depth \d+ .*score (cp|mate) -?\d+ .* pv /.test(line))).toBeTruthy();
+  const game = new Chess(position.fen);
+  game.move({ from: position.bestmove.slice(0, 2), to: position.bestmove.slice(2, 4) });
+  if (position.name.includes('mate')) expect(game.isCheckmate()).toBeTruthy();
+  await test.info().attach('uci-transcript', { body: lines.join('\n'), contentType: 'text/plain' });
+});
+
+test('UCI stop interrupts a deep search and can restart', async ({ page }) => {
+  await page.goto('/#/analyze');
+  const result = await page.evaluate(async () => {
+    const worker = new Worker('/engine/ngn-worker.js');
+    const wait = (command: string, predicate: (line: string) => boolean) => new Promise<string>(resolve => {
+      worker.onmessage = ({ data }) => { if (predicate(data)) resolve(data); };
+      worker.postMessage(command);
+    });
+    worker.postMessage('position startpos');
+    await wait('go infinite', line => line.startsWith('info depth 1 '));
+    const at = performance.now();
+    const stopped = await wait('stop', line => line.startsWith('bestmove '));
+    const elapsed = performance.now() - at;
+    worker.postMessage('position fen 6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1');
+    const restarted = await wait('go depth 3', line => line.startsWith('bestmove '));
+    worker.postMessage('quit');
+    return { stopped, elapsed, restarted };
+  });
+  expect(result.elapsed).toBeLessThan(500);
+  expect(result.stopped).toMatch(/^bestmove [a-h][1-8][a-h][1-8]/);
+  expect(result.restarted).toBe('bestmove d1d8');
+  await test.info().attach('stop-timing', { body: JSON.stringify(result), contentType: 'application/json' });
+});
+
+test('stop during loading cancels the pending search', async ({ page }) => {
+  await page.route('**/engine/ngn.wasm', route => route.abort());
+  await page.goto('/#/analyze');
+  const lines = await page.evaluate(() => new Promise<string[]>(resolve => {
+    const worker = new Worker('/engine/ngn-worker.js'), lines: string[] = [];
+    worker.onmessage = ({ data }) => { lines.push(data); if (data.startsWith('bestmove ')) { worker.postMessage('quit'); resolve(lines); } };
+    worker.postMessage('go infinite'); worker.postMessage('stop');
+  }));
+  expect(lines).toContain('bestmove 0000');
+});

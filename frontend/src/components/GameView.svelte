@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount, onDestroy, untrack } from 'svelte';
+  import BrowserAnalysis from './analysis/BrowserAnalysis.svelte';
+  import type { EngineLine } from '../lib/browserEngine';
   import Board from './Board.svelte';
   import EvalGraph from './EvalGraph.svelte';
   import EvalBar from './EvalBar.svelte';
@@ -35,6 +37,7 @@
     evalMate: number | null;
   };
 
+  let browserLine = $state<EngineLine | null>(null);
   let liveWhite = $state<EngineInfo | null>(null);
   let liveBlack = $state<EngineInfo | null>(null);
   let unsubs: Array<() => void> = [];
@@ -259,6 +262,7 @@
   }
 
   let boardArrows = $derived.by<Arrow[]>(() => {
+    if (browserLine?.pv[0]) { const arrow = uciToArrow(browserLine.pv[0], 'var(--accent)'); return arrow ? [arrow] : []; }
     if (!showArrows) return [];
     // Only meaningful while the game is live: at the latest ply with no result yet.
     if (currentPly !== totalPlies) return [];
@@ -351,7 +355,7 @@
   <div class="layout">
     <div class="board-area" bind:clientWidth={boardWidth}>
       <div class="board-and-eval">
-        <EvalBar cp={barCp} mate={barMate} {flipped} />
+        <EvalBar cp={browserLine ? browserLine.cp : barCp} mate={browserLine ? browserLine.mate : barMate} {flipped} />
         <Board fen={position} {flipped} {lastMove} arrows={boardArrows} {checkSquare} size={Math.max(20, Math.min(64, (boardWidth - 50) / 8, (viewportHeight - 380) / 8))} />
       </div>
       <div class="nav">
@@ -395,6 +399,7 @@
     </div>
 
     <div class="right-rail">
+    <BrowserAnalysis fen={position} onLine={(value) => browserLine=value} />
     <div class="move-list" bind:this={moveList}>
       <div
         class="move ply-zero"

@@ -1,6 +1,8 @@
 # Rungine
 
-A desktop workspace for chess engine analysis and tournaments, built with Go, Svelte, and Wails.
+A chess workspace with local browser analysis and a desktop engine and tournament runner, built with Go, Svelte, and Wails.
+
+[Run ngn in the browser](docs/browser-engine.md): build plain web assets, import a PGN or FEN, and toggle Analyze for a local evaluation and best line.
 
 The v1 iteration builds on a working single-match prototype:
 
