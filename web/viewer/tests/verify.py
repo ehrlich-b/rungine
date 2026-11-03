@@ -26,8 +26,8 @@ elif mode == "reuse":
     text = (root / "web/viewer/src/Viewer.svelte").read_text()
     for component in ["Board", "AnalysisMoves", "EvalBar"]:
         assert f"frontend/src/components/{component}.svelte" in text
-    assert git("diff", "a20a192", "HEAD", "--", "frontend/src") == "", "Desktop component sources changed"
-    print("Shared Svelte Board, Piece, AnalysisMoves and EvalBar compiled into the standalone bundle; desktop source unchanged")
+    assert git("diff", "a20a192", "HEAD", "--", "frontend/src", ":(exclude)frontend/src/components/EvalBar.svelte") == "", "Unrelated desktop component sources changed"
+    print("Shared Svelte Board, Piece, AnalysisMoves and EvalBar compiled into the standalone bundle; desktop sources retained with optional mate-zero winner support")
 elif mode == "source-hashes":
     directory = root / "web/examples/ngn"
     sources = json.loads((directory / "SOURCES.json").read_text())

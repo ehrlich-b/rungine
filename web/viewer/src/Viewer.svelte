@@ -75,7 +75,7 @@
     <div class="meta">{[game.headers.Event, game.headers.Date?.includes('?') ? '' : game.headers.Date?.replaceAll('.', '·')].filter(Boolean).join(' · ')}</div>
     <div class="board-area" bind:clientWidth={width}>
       <div class="board-row">
-        {#if hasEval}<div class="evaluation" aria-label="Evaluation" title="White's advantage"><EvalBar cp={score?.cp ?? null} mate={score?.mate ?? null} /></div>{/if}
+        {#if hasEval}<div class="evaluation" aria-label="Evaluation" title="White's advantage"><EvalBar cp={score?.cp ?? null} mate={score?.mate ?? null} mateWinner={score?.mateWinner ?? null} /></div>{/if}
         <Board {fen} lastMove={ply ? tab.nodes[String(ply)].uci : null} size={Math.max(12, Math.min(44, (width - (hasEval ? 32 : 0) - 20) / 8))} />
       </div>
     </div>

@@ -10,7 +10,15 @@ export function parseGame(pgn: string) {
   const comments = new Map(chess.getComments().map(({ fen, comment }) => [fen, comment]));
   const scores = [start, ...history.map(move => move.after)].map(fen => {
     const match = comments.get(fen)?.match(/\[%eval\s+(#[+-]?\d+|[+-]?\d+(?:\.\d+)?)(?:,\d+)?\]/);
-    return !match ? null : match[1].startsWith('#') ? { cp: null, mate: Number(match[1].slice(1)) } : { cp: Math.round(Number(match[1]) * 100), mate: null };
+    if (!match) return null;
+    if (!match[1].startsWith('#')) return { cp: Math.round(Number(match[1]) * 100), mate: null, mateWinner: null };
+    const mate = Number(match[1].slice(1));
+    if (mate !== 0) return { cp: null, mate, mateWinner: null };
+    // Zero has no reliable White-POV sign: use the side actually checkmated.
+    const position = new Chess(fen);
+    if (!position.isCheckmate()) return null;
+    const mateWinner: 'w' | 'b' = position.turn() === 'b' ? 'w' : 'b';
+    return { cp: null, mate, mateWinner };
   });
   const tab: AnalysisTab = { id: 'game', title: '', rootFen: start, result: headers.Result ?? '*', currentId: 'root', flipped: false,
     nodes: { root: { id: 'root', parentId: null, uci: '', san: '', fen: start, children: [] } }, mainline: {} };

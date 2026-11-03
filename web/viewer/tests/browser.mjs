@@ -29,7 +29,7 @@ await new Promise(r => server.listen(0, '127.0.0.1', r));
 const origin = `http://127.0.0.1:${server.address().port}`;
 let browser;
 let browserTmp;
-const report = { authenticNGNReplay: ngn, bundleBytes: (await readFile('web/viewer/rungine-viewer.js')).length, games: [], scrolling: [], screenshots: [], errors: [], externalRequests: [], dialogs: [] };
+const report = { authenticNGNReplay: ngn, bundleBytes: (await readFile('web/viewer/rungine-viewer.js')).length, games: [], hostIsolation: null, mateEvaluations: [], scrolling: [], screenshots: [], errors: [], externalRequests: [], dialogs: [] };
 assert(report.bundleBytes < 200000);
 try {
   // Keep Chromium's Unix socket below its path limit even with a long TMPDIR.
@@ -41,6 +41,22 @@ try {
   page.on('pageerror', e => report.errors.push(String(e)));
   page.on('dialog', d => { report.dialogs.push(d.type()); d.dismiss(); });
   page.on('request', r => { if (!r.url().startsWith(origin)) report.externalRequests.push(r.url()); });
+  // A classic script must preserve the embedding page's globals, including $.
+  await page.goto(origin + '/web/examples/style.css');
+  await page.evaluate(() => {
+    window.$ = value => `host:${value}`;
+    window.RungineViewer = { owner: 'host' };
+    window.__hostSnapshot = { dollar: window.$, viewer: window.RungineViewer };
+    window.__hostSnapshot.keys = Object.getOwnPropertyNames(window);
+  });
+  await page.addScriptTag({ url: origin + '/web/viewer/rungine-viewer.js' });
+  report.hostIsolation = await page.evaluate(() => ({
+    addedGlobals: Object.getOwnPropertyNames(window).filter(key => !window.__hostSnapshot.keys.includes(key)),
+    dollarPreserved: window.$ === window.__hostSnapshot.dollar,
+    viewerPreserved: window.RungineViewer === window.__hostSnapshot.viewer,
+  }));
+  assert.deepEqual(report.hostIsolation, { addedGlobals: [], dollarPreserved: true, viewerPreserved: true });
+  assert.equal(await page.evaluate(() => window.$('ok')), 'host:ok');
   await page.goto(origin + (ngn ? '/web/examples/ngn/' : '/web/examples/demo/'));
   const viewer = page.locator('rungine-viewer').first();
   await viewer.locator('[data-fen]').waitFor();
@@ -87,6 +103,9 @@ try {
     assert.equal(await viewer.locator('[data-ply]').getAttribute('data-ply'), '7');
     assert.equal(await viewer.locator('img').count(), 0);
     assert.equal(await viewer.locator('.result').textContent(), '1-0');
+    assert.equal(await viewer.locator('.evalbar').getAttribute('title'), 'M0');
+    assert.equal(await viewer.locator('.evalbar .white').evaluate(el => el.style.flexBasis), '100%');
+    assert.equal(await viewer.locator('.evalbar .black').evaluate(el => el.style.flexBasis), '0%');
     await viewer.getByRole('button', { name: 'Play', exact: true }).click();
     await viewer.getByRole('button', { name: 'Pause', exact: true }).waitFor();
     await page.waitForFunction(() => document.querySelector('rungine-viewer').shadowRoot.querySelector('[data-ply]').dataset.ply === '7' && document.querySelector('rungine-viewer').shadowRoot.querySelector('button.play').getAttribute('aria-label') === 'Play');
@@ -102,6 +121,24 @@ try {
     const paused = await viewer.locator('[data-ply]').getAttribute('data-ply');
     await page.waitForTimeout(850);
     assert.equal(await viewer.locator('[data-ply]').getAttribute('data-ply'), paused);
+    // Zero-distance mate follows the checkmated side, even with a misleading
+    // explicit sign or result header. Nonzero mate and cp signs stay White-POV.
+    for (const [moves, result, score, label, white] of [
+      ['1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7#', '1-0', '#0', 'M0', '100%'],
+      ['1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7#', '*', '#-0', 'M0', '100%'],
+      ['1. f3 e5 2. g4 Qh4#', '0-1', '#0', '-M0', '0%'],
+      ['1. f3 e5 2. g4 Qh4#', '*', '#+0', '-M0', '0%'],
+      ['1. e4', '*', '#3', 'M3', '100%'],
+      ['1. e4', '*', '#-2', '-M2', '0%'],
+    ]) {
+      const pgn = `[Result "${result}"]\n\n${moves} {[%eval ${score}]} ${result}`;
+      await viewer.evaluate((el, pgn) => el.pgn = pgn, pgn);
+      await viewer.getByRole('button', { name: 'Last move', exact: true }).click();
+      assert.equal(await viewer.locator('.evalbar').getAttribute('title'), label);
+      assert.equal(await viewer.locator('.evalbar .white').evaluate(el => el.style.flexBasis), white);
+      assert.equal(await viewer.locator('.evalbar .black').evaluate(el => el.style.flexBasis), white === '100%' ? '0%' : '100%');
+      report.mateEvaluations.push({ score, result, label, white });
+    }
     // Isolated instances and host CSS: the second game is still at its start.
     assert.equal(await page.locator('rungine-viewer').nth(1).locator('[data-ply]').getAttribute('data-ply'), '0');
     await viewer.evaluate(el => { el.pgn = '1. e9 *'; });

@@ -5,7 +5,19 @@ import { fileURLToPath } from 'node:url';
 export default defineConfig({
   resolve: { alias: { 'chess.js': fileURLToPath(new URL('./node_modules/chess.js/dist/esm/chess.js', import.meta.url)) } },
   // Content hashes keep the standalone asset identical across checkout paths.
-  plugins: [svelte({ emitCss: false, compilerOptions: { cssHash: ({ css, hash }) => `svelte-${hash(css)}` } })],
+  plugins: [
+    svelte({ emitCss: false, compilerOptions: { discloseVersion: false, cssHash: ({ css, hash }) => `svelte-${hash(css)}` } }),
+    {
+      name: 'private-viewer-scope',
+      // esbuild can prepend helpers outside Rollup's IIFE during renderChunk.
+      // Wrap the final output so those helpers also stay private to the asset.
+      generateBundle(_options, bundle) {
+        for (const chunk of Object.values(bundle)) {
+          if (chunk.type === 'chunk') chunk.code = `(function(){\n${chunk.code}\n})();\n`;
+        }
+      },
+    },
+  ],
   // Escape PGN parser whitespace literals so generated code has no trailing whitespace.
   esbuild: { supported: { 'template-literal': false } },
   build: {
