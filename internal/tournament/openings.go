@@ -176,12 +176,8 @@ func parseEPD(text string) (Opening, error) {
 		}
 	}
 	o.StartFEN = strings.Join(fields, " ") + " " + half + " " + full
-	if _, err := chess.FromFEN(o.StartFEN); err != nil {
+	if err := validateEPDPosition(o.StartFEN); err != nil {
 		return o, err
-	}
-	// A playable chess position requires exactly one king of each color.
-	if strings.Count(fields[0], "K") != 1 || strings.Count(fields[0], "k") != 1 {
-		return o, fmt.Errorf("EPD requires one king per side")
 	}
 	return o, nil
 }

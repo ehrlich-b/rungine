@@ -163,6 +163,53 @@ func TestEPDBookCountersAndQuotedID(t *testing.T) {
 	}
 }
 
+func TestEPDRejectsIllegalPositions(t *testing.T) {
+	for _, tc := range []struct {
+		name, position, reason string
+	}{
+		{"adjacent kings", "8/8/8/8/8/8/4k3/4K3 w - -", "nonmoving king is in check"},
+		{"diagonally adjacent kings", "8/8/8/8/8/8/5k2/4K3 b - -", "nonmoving king is in check"},
+		{"white pawn rank one", "4k3/8/8/8/8/8/8/P3K3 w - -", "pawn on back rank"},
+		{"black pawn rank eight", "p3k3/8/8/8/8/8/8/4K3 b - -", "pawn on back rank"},
+		{"rook check", "4k3/8/8/8/8/8/8/K3R3 w - -", "nonmoving king is in check"},
+		{"bishop check", "7k/8/8/8/8/8/8/B3K3 w - -", "nonmoving king is in check"},
+		{"queen check", "4k3/8/8/8/8/8/8/K3Q3 w - -", "nonmoving king is in check"},
+		{"knight check", "4k3/8/5N2/8/8/8/8/4K3 w - -", "nonmoving king is in check"},
+		{"white pawn check", "4k3/3P4/8/8/8/8/8/4K3 w - -", "nonmoving king is in check"},
+		{"black pawn check", "4k3/8/8/8/8/8/3p4/4K3 b - -", "nonmoving king is in check"},
+		{"pinned attacker", "8/8/8/8/4k3/8/4n3/4R1K1 b - -", "nonmoving king is in check"},
+		{"missing king", "4k3/8/8/8/8/8/8/8 w - -", "one king per side"},
+		{"extra king", "4k3/8/8/8/8/8/8/K3K3 w - -", "one king per side"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// A valid first entry must not hide an illegal later entry or be
+			// returned as a partially usable book.
+			text := "# positions\n4k3/8/8/8/8/8/8/4K3 w - -\n" + tc.position + "\n"
+			book, err := LoadOpeningsFromEPD(strings.NewReader(text))
+			if err == nil || !strings.Contains(err.Error(), "line 3:") || !strings.Contains(err.Error(), tc.reason) || len(book) != 0 {
+				t.Fatalf("book = %+v, error = %v; want line 3: %s and no book", book, err, tc.reason)
+			}
+		})
+	}
+}
+
+func TestEPDAcceptsLegalPositions(t *testing.T) {
+	for _, position := range []string{
+		"4k3/8/8/8/8/8/8/K3R3 b - -",   // Only the active king is checked.
+		"4k3/8/8/8/8/8/8/K3r3 w - -",   // Either color may be checked.
+		"7k/6Q1/5K2/8/8/8/8/8 b - -",   // Checkmate is a legal position.
+		"7k/5K2/6Q1/8/8/8/8/8 b - -",   // So is stalemate.
+		"4k3/8/8/8/4p3/8/8/K3R3 w - -", // Blocked rook.
+		"7k/8/8/8/3p4/8/8/B3K3 w - -",  // Blocked bishop.
+		"8/5P2/4k3/8/8/8/8/4K3 w - -",  // Pawns do not attack backwards.
+	} {
+		book, err := LoadOpeningsFromEPD(strings.NewReader(position))
+		if err != nil || len(book) != 1 {
+			t.Errorf("position %s: book = %+v, error = %v", position, book, err)
+		}
+	}
+}
+
 func TestPGNBookCustomFENAndMissingResult(t *testing.T) {
 	book, err := LoadOpeningsFromPGN(strings.NewReader("[FEN \"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 0 5\"]\n[Opening \"Custom\"]\n[ECO \"A00\"]\n1... e5\n[Opening \"Next\"]\n1. d4 *"), 1)
 	if err != nil || len(book) != 2 {
