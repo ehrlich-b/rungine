@@ -52,13 +52,29 @@ test('browser workers play two legal games and replay their PGNs', async ({ page
  });
 
 test('three players complete a round robin', async ({ page }) => {
-  test.setTimeout(360000);
+  // Exercise the schedule with a deterministic legal game; the other tests use ngn.
+  await page.addInitScript(() => {
+    window.Worker = class extends EventTarget {
+      fen = '';
+      postMessage(command: string) {
+        if (command.startsWith('position fen ')) this.fen = command.slice(13);
+        let result = command === 'uci' ? 'uciok' : command === 'isready' ? 'readyok' : '';
+        if (command.startsWith('go ')) {
+          const parts = this.fen.split(' ');
+          const moves: Record<string, string> = { w1: 'f2f3', b1: 'e7e5', w2: 'g2g4', b2: 'd8h4' };
+          result = `bestmove ${moves[parts[1] + parts[5]]}`;
+        }
+        if (result) setTimeout(() => this.dispatchEvent(new MessageEvent('message', { data: result })), 0);
+      }
+      terminate() {}
+    } as unknown as typeof Worker;
+  });
   await page.goto('/#/tournaments');
   await page.getByRole('button', { name: 'Add player' }).click();
   await page.getByLabel('Games per pair').fill('2');
   await page.getByLabel('Time per move (ms)').nth(1).fill('10');
   await page.getByRole('button', { name: 'Start tournament' }).click();
-  await expect(page.getByText('6 games completed')).toBeVisible({ timeout: 350000 });
+  await expect(page.getByText('6 games completed')).toBeVisible();
   await expect(page.locator('tbody tr')).toHaveCount(3);
   for (const row of await page.locator('tbody tr').allTextContents()) expect(row).toMatch(/4/);
   await expect(page.locator('.game')).toHaveCount(6);
