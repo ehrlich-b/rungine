@@ -3,6 +3,7 @@
   import { route } from '../lib/router';
   import { App, on } from '../lib/wails';
 
+  const desktop = Boolean((window as any).go?.main?.App);
   let cpuFeatures = $state('');
   let engineCount = $state(0);
 
@@ -17,6 +18,7 @@
   }
 
   onMount(() => {
+    if (!desktop) return;
     const off = on('install:progress', () => { void refresh(); });
     const unsubscribe = route.subscribe(() => { void refresh(); });
     return () => { off(); unsubscribe(); };
@@ -24,9 +26,11 @@
 </script>
 
 <footer>
+  {#if desktop}
   <span class="muted">CPU: {cpuFeatures || '—'}</span>
   <span class="sep">·</span>
   <span class="muted">{engineCount} engine{engineCount === 1 ? '' : 's'} installed</span>
+  {:else}<span class="muted">ngn · Local analysis</span>{/if}
 </footer>
 
 <style>

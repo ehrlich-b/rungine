@@ -43,7 +43,7 @@ test('match recovers missed moves, holds review position, finishes, exports, and
   });
   await expect(page.locator('.status')).toHaveText('Draw');
   await page.getByRole('button', { name: 'Save PGN' }).click();
-  await expect(page.getByRole('status')).toHaveText('PGN saved');
+  await expect(page.getByRole('status').filter({ hasText: 'PGN saved' })).toBeVisible();
   expect(await page.evaluate(() => (window as any).__savedPGN)).toMatchObject({ filename: 'rungine-t1-1.pgn', content: '[Event \"Rungine match\"]\n\n1. e4 e5 2. Nf3 1/2-1/2' });
   await page.getByRole('button', { name: 'Play again · swap colors' }).click();
   const calls = await page.evaluate(() => window.__rungineMock.state.startTournamentCalls);

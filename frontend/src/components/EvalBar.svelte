@@ -4,22 +4,26 @@
   type Props = {
     cp?: number | null;
     mate?: number | null;
+    // A terminal PGN position can resolve the otherwise ambiguous mate zero.
+    mateWinner?: 'w' | 'b' | null;
     flipped?: boolean;
   };
 
-  let { cp = null, mate = null, flipped = false }: Props = $props();
+  let { cp = null, mate = null, mateWinner = null, flipped = false }: Props = $props();
+
+  let whiteMating = $derived(mateWinner ? mateWinner === 'w' : (mate ?? 0) > 0);
 
   // White's share of the bar, 0..1. Uses a logistic map of centipawns to a
   // win-probability-like fraction, clamped so neither side fully vanishes.
   let whiteFraction = $derived.by<number>(() => {
-    if (mate !== null && mate !== undefined) return mate > 0 ? 1 : 0;
+    if (mate !== null && mate !== undefined) return whiteMating ? 1 : 0;
     if (cp === null || cp === undefined) return 0.5;
     const f = 1 / (1 + Math.pow(10, -cp / 400));
     return Math.max(0.02, Math.min(0.98, f));
   });
 
   let label = $derived.by<string>(() => {
-    if (mate !== null && mate !== undefined) return mate > 0 ? `M${mate}` : `-M${-mate}`;
+    if (mate !== null && mate !== undefined) return whiteMating ? `M${Math.abs(mate)}` : `-M${Math.abs(mate)}`;
     if (cp === null || cp === undefined) return '';
     const p = cp / 100;
     return p >= 0 ? `+${p.toFixed(1)}` : p.toFixed(1);

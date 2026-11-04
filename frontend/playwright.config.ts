@@ -20,9 +20,9 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: `npm run dev -- --port ${PORT} --strictPort`,
+    command: `npm run ${process.env.RUNGINE_PREVIEW ? 'preview' : 'dev'} -- --port ${PORT} --strictPort`,
     url: `http://localhost:${PORT}`,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: !process.env.CI && !process.env.RUNGINE_PREVIEW,
     timeout: 60_000,
   },
 });

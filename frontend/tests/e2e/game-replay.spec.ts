@@ -159,3 +159,24 @@ test('eval graph appears for games with moves', async ({ page }) => {
 
   await expect(page.locator('svg.graph')).toBeVisible();
 });
+
+test('viewer Analyze evaluates the shown replay position and stops immediately', async ({ page }) => {
+  await setupTournamentWithGame(page);
+  await page.goto('/#/tournaments');
+  await page.getByRole('button', { name: 'History', exact: true }).click();
+  await page.locator('.tlist-item').first().click();
+  await page.locator('.game').first().click();
+  const toggle = page.getByLabel('Position analysis').getByRole('button', { name: 'Analyze', exact: true });
+  await toggle.click();
+  await expect(page.getByTestId('browser-line')).toBeVisible({ timeout: 20000 });
+  await page.keyboard.press('End');
+  await expect(page.locator('.ply')).toContainText('3 / 3');
+  await expect(page.getByTestId('browser-line')).toBeVisible({ timeout: 20000 });
+  const at = Date.now();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByTestId('browser-line')).toHaveCount(0);
+  expect(Date.now() - at).toBeLessThan(500);
+  await page.waitForTimeout(200);
+  await expect(page.getByTestId('browser-line')).toHaveCount(0);
+});

@@ -1,6 +1,6 @@
 import { test, setupMock, makeInstalled, makeAvailable, type TournamentSummaryMock } from './fixtures';
 
-const OUT = '/tmp/rungine-shots';
+const OUT = process.env.RUNGINE_SCREENSHOTS || '../../evidence/desktop';
 const VP = { width: 1024, height: 768 };       // real Wails default window size
 const TALL = { width: 1024, height: 2000 };    // capture full vertical content
 const BIG = { width: 1440, height: 900 };
@@ -65,7 +65,7 @@ async function snap(page: any, name: string) {
 test('01 tournaments empty', async ({ page }) => {
   await setupMock(page, { installed: [] });
   await page.setViewportSize(VP);
-  await page.goto('/');
+  await page.goto('/#/tournaments');
   await page.getByText('Install an engine to begin').waitFor();
   await snap(page, '01-tournaments-empty');
 });
@@ -73,7 +73,7 @@ test('01 tournaments empty', async ({ page }) => {
 test('02 tournaments setup', async ({ page }) => {
   await setupMock(page, { installed: threeEngines });
   await page.setViewportSize(TALL);
-  await page.goto('/');
+  await page.goto('/#/tournaments');
   const add = page.getByRole('button', { name: /^\+ Stockfish/ });
   await add.nth(0).click();
   await add.nth(1).click();
@@ -83,7 +83,7 @@ test('02 tournaments setup', async ({ page }) => {
 
 test('03 tournaments running', async ({ page }) => {
   await setupMock(page, { installed: threeEngines, tournaments: [tournament('running')] });
-  await page.goto('/');
+  await page.goto('/#/tournaments');
   await page.getByRole('heading', { name: 'Standings' }).waitFor();
   await page.evaluate(() => {
     const fire = window.__rungineMock.fire;
@@ -111,7 +111,9 @@ test('04 gameview', async ({ page }) => {
     tournaments: [tournament('done')],
     gameDetails: allDetails,
   });
-  await page.goto('/');
+  await page.goto('/#/tournaments');
+  await page.getByRole('button', { name: 'History', exact: true }).click();
+  await page.locator('.tlist-item').first().click();
   await page.getByRole('heading', { name: 'Standings' }).waitFor();
   await page.locator('.game').first().click();
   await page.locator('.game-view').waitFor();
@@ -139,14 +141,12 @@ test('06 analyze running', async ({ page }) => {
   await setupMock(page, { installed: threeEngines });
   await page.goto('/#/analyze');
   await page.locator('.piece').first().waitFor();
-  for (const eng of threeEngines) {
-    await page.getByRole('checkbox', { name: new RegExp(`^${eng.Name.replace(/[()]/g, '\\$&')}\\s+${eng.Version}$`) }).check().catch(() => {});
-  }
-  await page.getByRole('button', { name: 'Start analysis' }).click();
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
   await page.evaluate(() => {
     const fire = window.__rungineMock.fire;
+    const call = window.__rungineMock.state.startAnalysisCalls[0];
     const mk = (id: string, mpv: number, cp: number, pv: string[], depth: number) => fire('analysis:info', {
-      EngineID: id, Depth: depth, SelDepth: depth + 6, Score: { Centipawns: cp, Mate: null },
+      AnalysisID: call.analysisId, PositionFEN: call.fen, EngineID: id, Depth: depth, SelDepth: depth + 6, Score: { Centipawns: cp, Mate: null },
       Nodes: 18_500_000, NPS: 2_500_000, Time: 7_400_000_000, PV: pv, MultiPV: mpv,
     });
     mk('sf17', 1, 41, ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1b5', 'a7a6'], 30);
@@ -200,7 +200,7 @@ test('08 engine options', async ({ page }) => {
   await page.setViewportSize(TALL);
   await page.goto('/#/engines');
   await page.getByRole('button', { name: 'Configure' }).first().click();
-  await page.getByText('Hash table size in MB').waitFor();
+  await page.getByRole('spinbutton', { name: 'Hash', exact: true }).waitFor();
   await snap(page, '08-engine-options');
 });
 

@@ -1,5 +1,6 @@
 import { writable, get } from 'svelte/store';
 import { STARTING_FEN } from './chess';
+import { browserPosition, browserPGN } from './browserChess';
 
 export type AnalysisNode = {
   id: string;
@@ -59,14 +60,12 @@ function backend(): any { return (window as any).go?.main?.App; }
 
 export async function getAnalysisPosition(rootFen: string, moves: string[]): Promise<any> {
   const fn = backend()?.GetAnalysisPosition;
-  if (!fn) throw new Error('Analysis move service unavailable');
-  return fn(rootFen, moves);
+  return fn ? fn(rootFen, moves) : browserPosition(rootFen, moves);
 }
 
 export async function applyAnalysisMove(rootFen: string, moves: string[], uci: string): Promise<any> {
   const fn = backend()?.ApplyAnalysisMove;
-  if (!fn) throw new Error('Analysis move service unavailable');
-  return fn(rootFen, moves, uci);
+  return fn ? fn(rootFen, moves, uci) : browserPosition(rootFen, moves, uci);
 }
 
 export async function openAnalysis(input: OpenAnalysisInput): Promise<string> {
@@ -74,8 +73,7 @@ export async function openAnalysis(input: OpenAnalysisInput): Promise<string> {
   let tab: AnalysisTab;
   if (input.pgn?.trim()) {
     const fn = backend()?.ImportAnalysisPGN;
-    if (!fn) throw new Error('PGN import service unavailable');
-    const imported = await fn(input.pgn);
+    const imported = fn ? await fn(input.pgn) : browserPGN(input.pgn);
     const nodes: Record<string, AnalysisNode> = { root: rootNode(imported.rootFen) };
     const mainline: Record<string, string> = {};
     for (const raw of imported.nodes ?? []) {

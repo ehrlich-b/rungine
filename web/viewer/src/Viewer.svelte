@@ -1,0 +1,115 @@
+<script lang="ts">
+  import { tick, untrack } from 'svelte';
+  import type { Writable } from 'svelte/store';
+  import Board from '../../../frontend/src/components/Board.svelte';
+  import AnalysisMoves from '../../../frontend/src/components/AnalysisMoves.svelte';
+  import EvalBar from '../../../frontend/src/components/EvalBar.svelte';
+  import { parseGame } from './pgn';
+  let { source, host }: { source: Writable<{ pgn: string; src: string }>; host: HTMLElement } = $props();
+  let game = $state<ReturnType<typeof parseGame> | null>(null);
+  let error = $state('');
+  let loading = $state(false);
+  let ply = $state(0);
+  let playing = $state(false);
+  let width = $state(400);
+  let list = $state<HTMLDivElement>();
+  let fen = $derived(game ? (ply ? game.history[ply - 1].after : game.start) : '');
+  let score = $derived(game?.scores[ply]);
+  let hasEval = $derived(game?.scores.some(Boolean));
+  let tab = $derived(game ? { ...game.tab, currentId: ply ? String(ply) : 'root' } : null);
+  $effect(() => {
+    const { pgn, src } = $source;
+    const abort = new AbortController();
+    untrack(() => { playing = false; game = null; error = ''; ply = 0; loading = !!src; });
+    const load = (text: string) => {
+      if (abort.signal.aborted) return;
+      try { if (text.trim()) game = parseGame(text); }
+      catch { error = 'Unable to read this PGN. Check the moves and try again.'; }
+      loading = false;
+    };
+    if (src) fetch(src, { signal: abort.signal }).then(response => {
+      if (!response.ok) throw new Error(String(response.status));
+      return response.text();
+    }).then(load).catch(() => { if (!abort.signal.aborted) { error = 'Unable to load this game.'; loading = false; } });
+    else load(pgn);
+    return () => abort.abort();
+  });
+  $effect(() => {
+    if (!playing || !game) return;
+    const timer = setInterval(() => {
+      if (game && ply < game.history.length) ply++;
+      if (!game || ply >= game.history.length) playing = false;
+    }, 700);
+    return () => clearInterval(timer);
+  });
+  $effect(() => {
+    if (!game) return;
+    void width; // Recenter the selection when responsive move rows reflow.
+    host.dispatchEvent(new CustomEvent('rungine-position', { detail: { ply, fen }, bubbles: true, composed: true }));
+    let cancelled = false;
+    // Selection classes update with the DOM; scroll the shared component's
+    // overflow container after that update without moving the surrounding page.
+    tick().then(() => {
+      if (cancelled || !list) return;
+      const moves = list.querySelector<HTMLElement>('.moves');
+      const current = moves?.querySelector<HTMLElement>('.current');
+      if (!moves || !current) return;
+      const selected = current.getBoundingClientRect();
+      const viewport = moves.getBoundingClientRect();
+      moves.scrollTop += selected.top - viewport.top - moves.clientTop - (moves.clientHeight - selected.height) / 2;
+    });
+    return () => { cancelled = true; };
+  });
+  function go(next: number) { playing = false; ply = Math.max(0, Math.min(game?.history.length ?? 0, next)); }
+  function key(event: KeyboardEvent) {
+    const keys: Record<string, number> = { ArrowLeft: ply - 1, ArrowRight: ply + 1, Home: 0, End: game?.history.length ?? 0 };
+    if (event.key in keys) { event.preventDefault(); go(keys[event.key]); }
+  }
+</script>
+
+<div class="viewer" data-fen={fen} data-ply={ply} role="group" aria-label="Chess game viewer">
+  {#if loading}<p role="status">Loading game…</p>
+  {:else if error}<p role="alert">{error}</p>
+  {:else if game && tab}
+    <header><div><strong>{game.headers.White ?? 'White'}</strong><span class="versus"> vs </span><strong>{game.headers.Black ?? 'Black'}</strong></div><span class="result" aria-label="Result">{game.headers.Result ?? '*'}</span></header>
+    <div class="meta">{[game.headers.Event, game.headers.Date?.includes('?') ? '' : game.headers.Date?.replaceAll('.', '·')].filter(Boolean).join(' · ')}</div>
+    <div class="board-area" bind:clientWidth={width}>
+      <div class="board-row">
+        {#if hasEval}<div class="evaluation" aria-label="Evaluation" title="White's advantage"><EvalBar cp={score?.cp ?? null} mate={score?.mate ?? null} mateWinner={score?.mateWinner ?? null} /></div>{/if}
+        <Board {fen} lastMove={ply ? tab.nodes[String(ply)].uci : null} size={Math.max(12, Math.min(44, (width - (hasEval ? 32 : 0) - 20) / 8))} />
+      </div>
+    </div>
+    <nav aria-label="Playback">
+      <button onkeydown={key} aria-label="First move" disabled={ply === 0} onclick={() => go(0)}>⏮</button>
+      <button onkeydown={key} aria-label="Previous move" disabled={ply === 0} onclick={() => go(ply - 1)}>◀</button>
+      <button onkeydown={key} class="play" aria-label={playing ? 'Pause' : 'Play'} onclick={() => { if (ply === game!.history.length) ply = 0; playing = !playing; }}>{playing ? 'Pause' : 'Play'}</button>
+      <button onkeydown={key} aria-label="Next move" disabled={ply === game.history.length} onclick={() => go(ply + 1)}>▶</button>
+      <button onkeydown={key} aria-label="Last move" disabled={ply === game.history.length} onclick={() => go(game!.history.length)}>⏭</button>
+      <span class="count" aria-live="off">{ply} / {game.history.length}</span>
+    </nav>
+    <div class="move-list" bind:this={list}><AnalysisMoves {tab} onSelect={(id) => go(id === 'root' ? 0 : Number(id))} /></div>
+  {:else}<p role="status">No game loaded.</p>{/if}
+</div>
+
+<style>
+  :global(:host) { display:block; min-width:0; color-scheme:light dark; }
+  .viewer { --surface-1:#fffdf8; --surface-2:#eeeae1; --text-primary:#202e2c; --text-muted:#62726c; --border:#d6dcd2; --border-strong:#a6b5a9; --accent:#176b51; --radius-sm:4px; color:var(--text-primary); background:var(--surface-1); border:1px solid var(--border); border-radius:12px; padding:16px; font:14px/1.5 system-ui,sans-serif; box-sizing:border-box; }
+  .viewer:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+  header { display:flex; gap:12px; align-items:start; justify-content:space-between; font-size:16px; line-height:1.4; }
+  header div { min-width:0; overflow-wrap:anywhere; }
+  .versus { margin:0 .35em; }
+  .versus,.meta,.count { color:var(--text-muted); }
+  .result { white-space:nowrap; font:600 13px/1.5 ui-monospace,monospace; background:var(--surface-2); border-radius:5px; padding:3px 8px; }
+  .meta { font-size:12px; margin:6px 0 14px; min-height:18px; }
+  .board-row { display:flex; gap:10px; align-items:stretch; justify-content:center; }
+  .evaluation { display:flex; }
+  nav { display:flex; gap:4px; align-items:center; margin:12px 0; }
+  button { font:inherit; color:var(--text-primary); background:var(--surface-2); border:1px solid var(--border); border-radius:5px; min-height:36px; min-width:36px; cursor:pointer; }
+  button:hover { border-color:var(--accent); } button:disabled { opacity:.35; cursor:default; } button:focus-visible { outline:2px solid var(--accent); }
+  .play { padding:0 12px; min-width:64px; } .count { margin-left:auto; font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .move-list { position:relative; border-top:1px solid var(--border); }
+  .move-list :global(button) { color:var(--text-primary); font:inherit; cursor:pointer; border-radius:4px; min-height:30px; }
+  @media(prefers-color-scheme:dark) { .viewer { --surface-1:#182521; --surface-2:#24372f; --text-primary:#e8eee3; --text-muted:#a4b5aa; --border:#374c41; --border-strong:#577361; --accent:#9bd4ae; } }
+  @media(max-width:420px) { .viewer { padding:12px; } header { font-size:14px; } }
+  @media(prefers-reduced-motion:reduce) { :global(*) { animation:none!important; transition:none!important; } }
+</style>
