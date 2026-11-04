@@ -1,0 +1,19 @@
+[Event "Replay oracle checkmate fixture"]
+[Round "1"]
+[White "ngn-A"]
+[Black "ngn-B"]
+[Result "0-1"]
+[Termination "checkmate"]
+
+1. f3 e5 2. g4 Qh4# 0-1
+
+[Event "Replay oracle black-to-move stalemate fixture"]
+[Round "2"]
+[White "ngn-B"]
+[Black "ngn-A"]
+[FEN "7k/5K2/6Q1/8/8/8/8/8 b - - 0 1"]
+[SetUp "1"]
+[Result "1/2-1/2"]
+[Termination "stalemate"]
+
+1/2-1/2

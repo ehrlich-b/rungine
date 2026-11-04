@@ -164,6 +164,7 @@ type Arbiter struct {
 
 	startMoveNum int
 	startSide    chess.Side
+	openingMoves []MoveRecord
 
 	resignStreakWhite int
 	resignStreakBlack int
@@ -193,10 +194,14 @@ func New(cfg Config) (*Arbiter, error) {
 
 	startMoveNum, startSide := parseFENMoveNumber(cfg.StartFEN)
 
+	var openingMoves []MoveRecord
 	for _, mv := range cfg.StartMoves {
+		side := game.SideToMove()
 		if err := game.PushUCI(mv); err != nil {
 			return nil, fmt.Errorf("arbiter: apply start move %q: %w", mv, err)
 		}
+		sans := game.MovesSAN()
+		openingMoves = append(openingMoves, MoveRecord{Side: side, UCI: mv, SAN: sans[len(sans)-1]})
 	}
 
 	return &Arbiter{
@@ -206,6 +211,7 @@ func New(cfg Config) (*Arbiter, error) {
 		blackClock:   cfg.TimeControl.Initial,
 		startMoveNum: startMoveNum,
 		startSide:    startSide,
+		openingMoves: openingMoves,
 	}, nil
 }
 
@@ -439,10 +445,8 @@ func (a *Arbiter) clockExpired(side chess.Side) bool {
 }
 
 func (a *Arbiter) broadcastPosition() error {
-	moves := a.game.MovesUCI()
-	all := make([]string, 0, len(a.cfg.StartMoves)+len(moves))
-	all = append(all, a.cfg.StartMoves...)
-	all = append(all, moves...)
+	// The game history already includes StartMoves applied by New.
+	all := a.game.MovesUCI()
 
 	if err := a.cfg.White.SetPosition(a.cfg.StartFEN, all); err != nil {
 		return fmt.Errorf("white setposition: %w", err)
@@ -472,8 +476,8 @@ func (a *Arbiter) awaitBestMove(ctx context.Context, engine Engine, deadline tim
 	infoCh := engine.InfoChannel()
 
 	var (
-		latest      uci.AnalysisInfo
-		hasInfo     bool
+		latest       uci.AnalysisInfo
+		hasInfo      bool
 		lastInfoEmit time.Time
 	)
 	emit := func(info uci.AnalysisInfo) {
@@ -712,8 +716,9 @@ func (a *Arbiter) AnnotatedPGN(result *Result) string {
 
 	sb.WriteByte('\n')
 
+	moves := append(append([]MoveRecord(nil), a.openingMoves...), result.Moves...)
 	moveNum := a.startMoveNum
-	for i, rec := range result.Moves {
+	for i, rec := range moves {
 		if rec.Side == chess.White {
 			fmt.Fprintf(&sb, "%d. ", moveNum)
 		} else if i == 0 {
@@ -726,12 +731,12 @@ func (a *Arbiter) AnnotatedPGN(result *Result) string {
 		if rec.Side == chess.Black {
 			moveNum++
 		}
-		if i+1 < len(result.Moves) {
+		if i+1 < len(moves) {
 			sb.WriteByte(' ')
 		}
 	}
 
-	if len(result.Moves) > 0 {
+	if len(moves) > 0 {
 		sb.WriteByte(' ')
 	}
 	sb.WriteString(resultStr)

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"rungine/internal/chess"
+	"rungine/internal/pgn"
 	"rungine/internal/uci"
 )
 
@@ -409,8 +410,8 @@ func TestArbiterInvalidStartFEN(t *testing.T) {
 	}
 }
 
-func cpScore(cp int) uci.Score    { return uci.Score{Centipawns: &cp} }
-func mateScore(n int) uci.Score   { return uci.Score{Mate: &n} }
+func cpScore(cp int) uci.Score  { return uci.Score{Centipawns: &cp} }
+func mateScore(n int) uci.Score { return uci.Score{Mate: &n} }
 func info(depth int, s uci.Score) uci.AnalysisInfo {
 	return uci.AnalysisInfo{Depth: depth, Score: s}
 }
@@ -622,7 +623,7 @@ func TestArbiterAnnotatedPGN(t *testing.T) {
 		{info(10, cpScore(35))},
 	})
 	black.scriptInfos([][]uci.AnalysisInfo{
-		{info(10, cpScore(-15))}, // black POV → +0.15 from white POV
+		{info(10, cpScore(-15))},  // black POV → +0.15 from white POV
 		{info(10, mateScore(-5))}, // black sees black being mated in 5 → #5 from white POV
 	})
 
@@ -822,5 +823,64 @@ func TestFormatClock(t *testing.T) {
 		if got != tt.want {
 			t.Errorf("formatClock(%v) = %q, want %q", tt.d, got, tt.want)
 		}
+	}
+}
+
+// Opening moves belong in the engine position exactly once and must survive
+// PGN export, including odd-length books and black-to-move FENs.
+func TestArbiterOpeningRoundTrip(t *testing.T) {
+	for _, tc := range []struct {
+		name, fen             string
+		opening, white, black []string
+		want                  string
+	}{
+		{"even", "", []string{"e2e4", "e7e5"}, []string{"g1f3"}, []string{"b8c6"}, "1. e4 e5 2. Nf3"},
+		{"odd", "", []string{"e2e4"}, []string{"g1f3"}, []string{"e7e5"}, "1. e4 e5"},
+		{"black FEN", "rnbqkbnr/pp1ppppp/8/2p5/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 5", []string{"d7d6"}, []string{"g1f3"}, []string{"g8f6"}, "5... d6 6. Nf3"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			white, black := newScripted(tc.white), newScripted(tc.black)
+			arb, err := New(Config{White: white, Black: black, StartFEN: tc.fen,
+				StartMoves: tc.opening, TimeControl: TimeControl{FixedDepth: 1},
+				MaxPlies: len(tc.opening) + len(tc.white) + len(tc.black)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := arb.Run(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, eng := range []*scripted{white, black} {
+				for i, position := range eng.positions {
+					want := arb.Game().MovesUCI()[:len(tc.opening)+i]
+					if !slices.Equal(position, want) {
+						t.Errorf("position %d: got %v want %v", i, position, want)
+					}
+				}
+			}
+			exported := arb.AnnotatedPGN(res)
+			if !strings.Contains(exported, tc.want) {
+				t.Errorf("missing opening/numbering %q in %s", tc.want, exported)
+			}
+			parsed, err := pgn.NewParser(strings.NewReader(exported)).ParseGame()
+			if err != nil {
+				t.Fatal(err)
+			}
+			replay := chess.NewGame()
+			if tc.fen != "" {
+				replay, err = chess.FromFEN(tc.fen)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			for i, san := range parsed.MainLine() {
+				if err := replay.PushSAN(san); err != nil {
+					t.Fatalf("replay ply %d %s: %v", i+1, san, err)
+				}
+			}
+			if replay.FEN() != arb.Game().FEN() {
+				t.Errorf("replay FEN %s want %s", replay.FEN(), arb.Game().FEN())
+			}
+		})
 	}
 }

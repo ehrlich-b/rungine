@@ -1,0 +1,8 @@
+[Event "Replay oracle illegal SAN fixture"]
+[Round "1"]
+[White "ngn-A"]
+[Black "ngn-B"]
+[Result "0-1"]
+[Termination "checkmate"]
+
+1. e5 0-1
