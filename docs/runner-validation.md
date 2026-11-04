@@ -98,6 +98,7 @@ The oracle also accepts small checkmate/stalemate fixtures and rejects an
 illegal SAN fixture at game 1, ply 1.
 
 ```sh
+python3 scripts/validation/restore_pgn.py ../evidence/aa-final
 python3 scripts/validation/audit_aa.py --evidence ../evidence/aa-final --openings ../sources/ngn/experiments/2026-09-05-nnue-smp-b0-openings-100.pgn --check
 (cd ../sources/ngn && nice -n 10 go run ../../repo/scripts/validation/replay_ngn.go ../../evidence/aa-final/aa.pgn.gz)
 nice -n 10 go test -p 2 ./internal/tournament -run TestArbiterOpeningRoundTrip -count=1
@@ -115,6 +116,15 @@ raw stdout/stderr, CPU/load samples and both audit outputs. The committed
 `scripts/validation/aa-inputs.json` pins their hashes. The A3 check rebuilds the
 current runner and requires its binary hash to match the measured executable.
 The pinned ngn source can be restored from the local Git cache for repeat audits.
+
+The 2,659,630-byte compressed PGN is also retained as three consecutive
+`aa.pgn.gz.part-000` through `aa.pgn.gz.part-002` files, each at most 1 MiB.
+These portable parts preserve the entire original gzip byte stream when an
+artifact transfer limits individual file sizes. `restore_pgn.py` verifies every
+part against `aa-inputs.json`, joins them in order, and verifies the original
+archive hash before publishing `aa.pgn.gz`. The Python audit and acceptance
+checks restore it automatically when absent. The separate 347-game pilot at
+`../evidence/aa.pgn.gz` is incomplete and is never an audit input.
 
 The frontend must be installed and built before the root Go gates because the
 base embeds `frontend/dist`. Required gates are `npm ci --prefix frontend`,

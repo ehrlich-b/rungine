@@ -6,9 +6,12 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
+import tempfile
 
 from audit_aa import audit
+from restore_pgn import restore
 
 PIN = 'faaf3741eaf0e2add133ffe6574a3c24db415907'
 BASE = 'a20a192b521990ba7340afbda37e604ca309e999'
@@ -24,6 +27,7 @@ def call(*args, cwd=ROOT):
 
 
 def verify_inputs():
+    restore(EVIDENCE)
     inputs = json.loads((ROOT/'scripts/validation/aa-inputs.json').read_text())
     for name, digest in inputs.items():
         assert Path(name).name == name
@@ -89,7 +93,15 @@ def check(item):
                                  cwd=NGN,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
         assert invalid.returncode != 0 and 'game 1 ply 1 SAN e5: 0 legal matches' in invalid.stdout
         print('Oracle fixtures: checkmate/stalemate accepted; illegal SAN rejected at game 1 ply 1.')
-        output = call('go','run',oracle,str(EVIDENCE/'aa.pgn.gz'),cwd=NGN)
+        # Replay a reconstruction using only portable parts, even on hosts that
+        # still have the original archive, so transfer completeness is checked.
+        (WORKDIR/'tmp').mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=WORKDIR/'tmp') as folder:
+            portable = Path(folder)
+            for part in EVIDENCE.glob('aa.pgn.gz.part-*'):
+                shutil.copyfile(part, portable/part.name)
+            output = call('go','run',oracle,str(restore(portable)),cwd=NGN)
+        print('Full replay used only the retained portable PGN parts.')
         print(output)
         replay = json.loads(output)
         assert replay == json.loads((EVIDENCE/'replay.json').read_text())

@@ -9,6 +9,8 @@ import math
 from pathlib import Path
 import re
 
+from restore_pgn import restore
+
 
 def read(path):
     return gzip.open(path, 'rt').read() if str(path).endswith('.gz') else Path(path).read_text()
@@ -32,6 +34,7 @@ def elo(p):
 
 
 def audit(evidence, openings):
+    restore(evidence)
     text = read(evidence/'aa.pgn.gz')
     played = list(games(text))
     book = [moves for _, moves in games(read(openings))]
