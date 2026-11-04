@@ -384,10 +384,16 @@ func (e *Engine) readLoop() {
 
 	scanner := bufio.NewScanner(e.stdout)
 	for scanner.Scan() {
+		receivedAt := time.Now()
 		line := scanner.Text()
 		e.logger.Debug("received", "line", line)
 
 		parsed := ParseLine(line)
+		if parsed.Type == "bestmove" {
+			bm := parsed.Data.(BestMove)
+			bm.ReceivedAt = receivedAt
+			parsed.Data = bm
+		}
 		// outputCh is only consumed during init (waitFor uciok/readyok).
 		// Once the engine is in normal play, nothing reads it, so the
 		// send must be non-blocking — otherwise it eventually fills and

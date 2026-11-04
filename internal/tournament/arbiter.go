@@ -296,6 +296,9 @@ func (a *Arbiter) Run(ctx context.Context) (*Result, error) {
 
 		bm, info, hasInfo, err := a.awaitBestMove(ctx, engine, deadline, side)
 		elapsed := time.Since(moveStart)
+		if !bm.ReceivedAt.IsZero() && !bm.ReceivedAt.Before(moveStart) {
+			elapsed = bm.ReceivedAt.Sub(moveStart)
+		}
 
 		if err != nil {
 			if canceled := ctx.Err(); canceled != nil {
@@ -559,7 +562,17 @@ func (a *Arbiter) awaitBestMove(ctx context.Context, engine Engine, deadline tim
 			hasInfo = true
 			emit(info)
 		case <-timer.C:
-			return uci.BestMove{}, latest, hasInfo, errMoveTimeout
+			// A response already queued at the deadline wins over a timer
+			// selected concurrently; its arrival timestamp determines the clock.
+			select {
+			case bm, ok := <-bestMoveCh:
+				if ok {
+					return bm, latest, hasInfo, nil
+				}
+				return uci.BestMove{}, latest, hasInfo, errEngineCrashed
+			default:
+				return uci.BestMove{}, latest, hasInfo, errMoveTimeout
+			}
 		case <-ctx.Done():
 			return uci.BestMove{}, latest, hasInfo, ctx.Err()
 		}

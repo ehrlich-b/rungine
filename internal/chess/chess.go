@@ -51,8 +51,10 @@ const (
 
 // Game holds chess state for a single in-progress or finished game.
 type Game struct {
-	inner  *notchess.Game
-	reason Reason
+	inner      *notchess.Game
+	reason     Reason
+	uciHistory []string
+	sanHistory []string
 }
 
 // NewGame returns a new game at the standard starting position.
@@ -199,26 +201,20 @@ func (g *Game) HalfmoveClock() int {
 
 // MovesUCI returns the move history in UCI long algebraic notation.
 func (g *Game) MovesUCI() []string {
-	moves := g.inner.Moves()
-	positions := g.inner.Positions()
-	out := make([]string, 0, len(moves))
-	enc := notchess.UCINotation{}
-	for i, m := range moves {
-		out = append(out, enc.Encode(positions[i], m))
+	moves, positions := g.inner.Moves(), g.inner.Positions()
+	for i := len(g.uciHistory); i < len(moves); i++ {
+		g.uciHistory = append(g.uciHistory, (notchess.UCINotation{}).Encode(positions[i], moves[i]))
 	}
-	return out
+	return append([]string(nil), g.uciHistory...)
 }
 
 // MovesSAN returns the move history in standard algebraic notation.
 func (g *Game) MovesSAN() []string {
-	moves := g.inner.Moves()
-	positions := g.inner.Positions()
-	out := make([]string, 0, len(moves))
-	enc := notchess.AlgebraicNotation{}
-	for i, m := range moves {
-		out = append(out, enc.Encode(positions[i], m))
+	moves, positions := g.inner.Moves(), g.inner.Positions()
+	for i := len(g.sanHistory); i < len(moves); i++ {
+		g.sanHistory = append(g.sanHistory, (notchess.AlgebraicNotation{}).Encode(positions[i], moves[i]))
 	}
-	return out
+	return append([]string(nil), g.sanHistory...)
 }
 
 // Resign records a resignation by the given side. The opposing side wins.
