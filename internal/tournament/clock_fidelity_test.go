@@ -2,11 +2,15 @@ package tournament
 
 import (
 	"context"
-	"fmt"
+	"io"
+	"os"
 	"sort"
 	"testing"
 	"time"
 
+	notchess "github.com/notnil/chess"
+	"rungine/internal/chess"
+	"rungine/internal/pgn"
 	"rungine/internal/uci"
 )
 
@@ -51,17 +55,129 @@ func TestMoveOverhead(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	sort.Slice(trace.samples, func(i, j int) bool { return trace.samples[i] < trace.samples[j] })
+	assertMoveOverhead(t, trace.samples)
+}
+
+func assertMoveOverhead(t *testing.T, samples []time.Duration) {
+	t.Helper()
+	if len(samples) == 0 {
+		t.Fatal("no move overhead samples")
+	}
+	sort.Slice(samples, func(i, j int) bool { return samples[i] < samples[j] })
 	bins := []time.Duration{100 * time.Microsecond, 250 * time.Microsecond, 500 * time.Microsecond, time.Millisecond, 2 * time.Millisecond}
+	previous := 0
 	for _, bound := range bins {
-		n := sort.Search(len(trace.samples), func(i int) bool { return trace.samples[i] > bound })
-		t.Logf("<= %s: %d", bound, n)
+		n := sort.Search(len(samples), func(i int) bool { return samples[i] > bound })
+		t.Logf("<= %s: cumulative=%d bin=%d", bound, n, n-previous)
+		previous = n
 	}
-	p99 := trace.samples[(len(trace.samples)*99+99)/100-1]
-	t.Logf("samples=%d p99=%s max=%s", len(trace.samples), p99, trace.samples[len(trace.samples)-1])
+	t.Logf("> 2ms: %d", len(samples)-previous)
+	p99 := samples[(len(samples)*99+99)/100-1]
+	t.Logf("samples=%d p99=%s max=%s", len(samples), p99, samples[len(samples)-1])
 	if p99 > 2*time.Millisecond {
-		t.Fatal(fmt.Sprintf("p99 %s exceeds 2ms", p99))
+		t.Fatalf("p99 %s exceeds 2ms", p99)
 	}
+}
+
+// Real game lines exercise the move path beyond the four-ply opening test,
+// including captures, SAN disambiguation, castling, promotions and long histories.
+// Validate every source SAN move, then replay every ply through the arbiter.
+func TestMoveOverheadCorpus(t *testing.T) {
+	f, err := os.Open("testdata/clock_games.pgn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	parser := pgn.NewParser(f)
+	trace := &overheadTrace{}
+	games := 0
+	for {
+		source, err := parser.ParseGame()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if source == nil || len(source.MainLine()) == 0 {
+			break
+		}
+		game := notchess.NewGame()
+		moves := []string{}
+		referencePly := 0
+		referenceFEN := ""
+		referenceOutcome := notchess.NoOutcome
+		for ply, san := range source.MainLine() {
+			before := game.Position()
+			if err := game.MoveStr(san); err != nil {
+				t.Fatalf("game %d ply %d %s: %v", games+1, ply+1, san, err)
+			}
+			moves = append(moves, notchess.UCINotation{}.Encode(before, game.Moves()[ply]))
+			if referencePly == 0 {
+				referenceOutcome = game.Outcome()
+				if referenceOutcome == notchess.NoOutcome {
+					for _, draw := range game.EligibleDraws() {
+						if draw == notchess.ThreefoldRepetition || draw == notchess.FiftyMoveRule {
+							referenceOutcome = notchess.Draw
+							break
+						}
+					}
+				}
+				if referenceOutcome != notchess.NoOutcome {
+					referencePly = ply + 1
+					referenceFEN = game.FEN()
+				}
+			}
+		}
+		// Source arbiters can claim draws later. Validate their whole line above,
+		// but stop our replay at this arbiter's automatic draw boundary.
+		replay := chess.NewGame()
+		expected := 0
+		for _, move := range moves {
+			if replay.Outcome() != chess.Ongoing {
+				break
+			}
+			if err := replay.PushUCI(move); err != nil {
+				t.Fatal(err)
+			}
+			expected++
+		}
+		if referencePly == 0 {
+			referencePly = len(moves)
+			referenceFEN = game.FEN()
+		}
+		if expected != referencePly || replay.FEN() != referenceFEN || string(replay.Outcome()) != string(referenceOutcome) {
+			t.Fatalf("game %d changed rules: plies=%d/%d fen=%s/%s outcome=%s/%s", games+1, expected, referencePly, replay.FEN(), referenceFEN, replay.Outcome(), referenceOutcome)
+		}
+		t.Logf("source game %d: validated=%d replay=%d termination=%s", games+1, len(moves), expected, replay.Reason())
+		white := &instantEngine{best: make(chan uci.BestMove, 1), info: make(chan uci.AnalysisInfo), trace: trace}
+		black := &instantEngine{best: make(chan uci.BestMove, 1), info: make(chan uci.AnalysisInfo), trace: trace}
+		for i, m := range moves {
+			if i%2 == 0 {
+				white.moves = append(white.moves, m)
+			} else {
+				black.moves = append(black.moves, m)
+			}
+		}
+		trace.last = time.Time{}
+		a, err := New(Config{White: white, Black: black, TimeControl: TimeControl{FixedDepth: 1}, MaxPlies: expected})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := a.Run(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Moves) != expected {
+			t.Fatalf("game %d replayed %d/%d plies: %v", games+1, len(result.Moves), expected, result.Cause)
+		}
+		games++
+	}
+	if games != 20 {
+		t.Fatalf("validated %d source games, want 20", games)
+	}
+	t.Logf("validated and replayed %d source games", games)
+	assertMoveOverhead(t, trace.samples)
 }
 
 func TestOpeningPositionSentOnce(t *testing.T) {
@@ -104,5 +220,28 @@ func TestClockStopsAtBestMoveArrival(t *testing.T) {
 	}
 	if len(result.Moves) != 1 || result.Moves[0].Elapsed >= 10*time.Millisecond {
 		t.Fatalf("clock charged after arrival: %+v", result)
+	}
+}
+
+func TestQueuedBestMovePrecedesInfoCallback(t *testing.T) {
+	for i := 0; i < 100; i++ {
+		e := &instantEngine{best: make(chan uci.BestMove, 1), info: make(chan uci.AnalysisInfo, 2)}
+		e.best <- uci.BestMove{Move: "e2e4", ReceivedAt: time.Now()}
+		e.info <- uci.AnalysisInfo{Depth: 1}
+		e.info <- uci.AnalysisInfo{Depth: 2}
+		calls := 0
+		a, err := New(Config{White: e, Black: e, OnInfo: func(_ chess.Side, info uci.AnalysisInfo) {
+			calls++
+			if info.Depth != 2 {
+				t.Errorf("emitted stale analysis depth %d after bestmove", info.Depth)
+			}
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		bm, info, hasInfo, err := a.awaitBestMove(context.Background(), e, time.Second, chess.White)
+		if err != nil || bm.Move != "e2e4" || !hasInfo || info.Depth != 2 || calls != 1 {
+			t.Fatalf("bestmove=%+v info=%+v hasInfo=%v calls=%d err=%v", bm, info, hasInfo, calls, err)
+		}
 	}
 }

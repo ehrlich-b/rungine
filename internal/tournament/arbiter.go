@@ -528,31 +528,39 @@ func (a *Arbiter) awaitBestMove(ctx context.Context, engine Engine, deadline tim
 		a.cfg.OnInfo(side, info)
 	}
 
+	finish := func(bm uci.BestMove, ok bool) (uci.BestMove, uci.AnalysisInfo, bool, error) {
+		if !ok {
+			return uci.BestMove{}, latest, hasInfo, errEngineCrashed
+		}
+		// Capture final analysis without waiting for more output.
+		for {
+			select {
+			case info, ok := <-infoCh:
+				if !ok {
+					infoCh = nil
+					continue
+				}
+				latest, hasInfo = info, true
+			default:
+				if hasInfo && a.cfg.OnInfo != nil {
+					a.cfg.OnInfo(side, latest)
+				}
+				return bm, latest, hasInfo, nil
+			}
+		}
+	}
+
 	for {
+		// Stop the move promptly even when analysis output is continuously
+		// ready. Selecting between both channels alone can keep choosing info.
 		select {
 		case bm, ok := <-bestMoveCh:
-			if !ok {
-				return uci.BestMove{}, latest, hasInfo, errEngineCrashed
-			}
-			// Drain any pending info before returning so we capture the
-			// engine's final eval even if it raced with bestmove.
-			for {
-				select {
-				case info, ok := <-infoCh:
-					if !ok {
-						return bm, latest, hasInfo, nil
-					}
-					latest = info
-					hasInfo = true
-				default:
-					// Final emit so the UI sees the engine's last word
-					// for this move.
-					if hasInfo && a.cfg.OnInfo != nil {
-						a.cfg.OnInfo(side, latest)
-					}
-					return bm, latest, hasInfo, nil
-				}
-			}
+			return finish(bm, ok)
+		default:
+		}
+		select {
+		case bm, ok := <-bestMoveCh:
+			return finish(bm, ok)
 		case info, ok := <-infoCh:
 			if !ok {
 				infoCh = nil
@@ -562,14 +570,11 @@ func (a *Arbiter) awaitBestMove(ctx context.Context, engine Engine, deadline tim
 			hasInfo = true
 			emit(info)
 		case <-timer.C:
-			// A response already queued at the deadline wins over a timer
-			// selected concurrently; its arrival timestamp determines the clock.
+			// A queued response wins a simultaneous timer. The arrival
+			// timestamp still determines whether the engine exhausted its clock.
 			select {
 			case bm, ok := <-bestMoveCh:
-				if ok {
-					return bm, latest, hasInfo, nil
-				}
-				return uci.BestMove{}, latest, hasInfo, errEngineCrashed
+				return finish(bm, ok)
 			default:
 				return uci.BestMove{}, latest, hasInfo, errMoveTimeout
 			}
@@ -577,6 +582,7 @@ func (a *Arbiter) awaitBestMove(ctx context.Context, engine Engine, deadline tim
 			return uci.BestMove{}, latest, hasInfo, ctx.Err()
 		}
 	}
+
 }
 
 // recordMove builds a MoveRecord from the move just played. SAN is read

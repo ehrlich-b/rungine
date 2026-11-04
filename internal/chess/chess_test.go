@@ -327,3 +327,30 @@ func TestInCheck(t *testing.T) {
 		t.Error("InCheck() after Qh4# should be true (white in check)")
 	}
 }
+
+func TestHistoriesSurvivePositionCompaction(t *testing.T) {
+	g := NewGame()
+	for _, move := range []string{"e2e4", "e7e5", "g1f3", "b8c6"} {
+		if err := g.PushUCI(move); err != nil {
+			t.Fatal(err)
+		}
+	}
+	uci, san := g.MovesUCI(), g.MovesSAN()
+	uci[0], san[0] = "changed", "changed"
+	if got := strings.Join(g.MovesUCI(), " "); got != "e2e4 e7e5 g1f3 b8c6" {
+		t.Fatal(got)
+	}
+	if got := strings.Join(g.MovesSAN(), " "); got != "e4 e5 Nf3 Nc6" {
+		t.Fatal(got)
+	}
+	if !strings.Contains(g.PGN(), "1. e4 e5 2. Nf3 Nc6") {
+		t.Fatal(g.PGN())
+	}
+	before := g.FEN()
+	if err := g.PushUCI("e2e5"); err == nil {
+		t.Fatal("accepted illegal move")
+	}
+	if g.FEN() != before || len(g.MovesUCI()) != 4 {
+		t.Fatal("invalid move changed history")
+	}
+}

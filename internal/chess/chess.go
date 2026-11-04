@@ -8,6 +8,7 @@ package chess
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	notchess "github.com/notnil/chess"
 
@@ -51,15 +52,18 @@ const (
 
 // Game holds chess state for a single in-progress or finished game.
 type Game struct {
-	inner      *notchess.Game
-	reason     Reason
-	uciHistory []string
-	sanHistory []string
+	inner       *notchess.Game
+	reason      Reason
+	uciHistory  []string
+	sanHistory  []string
+	repetitions map[string]int
+	startFEN    string
+	lastCheck   bool
 }
 
 // NewGame returns a new game at the standard starting position.
 func NewGame() *Game {
-	return &Game{inner: notchess.NewGame()}
+	return newGame(notchess.NewGame(), "")
 }
 
 // FromFEN returns a new game starting at the given FEN after validating its
@@ -72,7 +76,7 @@ func FromFEN(text string) (*Game, error) {
 	if err != nil {
 		return nil, fmt.Errorf("chess: parse FEN: %w", err)
 	}
-	return &Game{inner: notchess.NewGame(opt)}, nil
+	return newGame(notchess.NewGame(opt), fen), nil
 }
 
 // PushUCI applies a move given in UCI long algebraic notation
@@ -89,10 +93,9 @@ func (g *Game) PushUCI(uci string) error {
 	if err != nil {
 		return fmt.Errorf("chess: decode %q: %w", uci, err)
 	}
-	if err := g.inner.Move(move); err != nil {
+	if err := g.pushMove(move); err != nil {
 		return fmt.Errorf("chess: illegal move %q: %w", uci, err)
 	}
-	g.autoClaimDraws()
 	return nil
 }
 
@@ -107,24 +110,73 @@ func (g *Game) PushSAN(san string) error {
 	if err != nil {
 		return fmt.Errorf("chess: decode %q: %w", san, err)
 	}
-	if err := g.inner.Move(move); err != nil {
+	if err := g.pushMove(move); err != nil {
 		return fmt.Errorf("chess: illegal move %q: %w", san, err)
 	}
+	return nil
+}
+
+// positionKey matches the rules library's repetition identity: board, turn,
+// castling rights and en passant square, excluding the two move counters.
+func positionKey(fen string) string {
+	return strings.Join(strings.Fields(fen)[:4], " ")
+}
+
+func newGame(inner *notchess.Game, fen string) *Game {
+	return &Game{inner: inner, startFEN: fen, repetitions: map[string]int{positionKey(inner.FEN()): 1}}
+}
+
+func (g *Game) pushMove(move *notchess.Move) error {
+	before := g.inner.Position()
+	// Decode(UCI) does not check legality or attach move tags. Keep the legal
+	// move so SAN, castling, captures and check use the library's tags.
+	var legal *notchess.Move
+	for _, candidate := range before.ValidMoves() {
+		if candidate.S1() == move.S1() && candidate.S2() == move.S2() && candidate.Promo() == move.Promo() {
+			legal = candidate
+			break
+		}
+	}
+	if legal == nil {
+		return errors.New("invalid move")
+	}
+	if len(g.inner.Moves()) > 0 {
+		// The library scans and serializes its entire position history on every
+		// move, even before a repetition is possible. Keep its rules evaluation
+		// local to this position and track repetition counts separately.
+		opt, err := notchess.FEN(before.String())
+		if err != nil {
+			return err
+		}
+		g.inner = notchess.NewGame(opt)
+	}
+	if err := g.inner.Move(legal); err != nil {
+		return err
+	}
+	g.uciHistory = append(g.uciHistory, notchess.UCINotation{}.Encode(before, legal))
+	g.sanHistory = append(g.sanHistory, encodeSAN(before, g.inner.Position(), legal))
+	g.lastCheck = legal.HasTag(notchess.Check)
 	g.autoClaimDraws()
 	return nil
 }
 
-// autoClaimDraws claims a draw if the game is currently eligible for one
-// under the fifty-move rule or threefold repetition.
+// Count each position once, including the initial position. Natural terminal
+// outcomes take precedence over claimed draws, as in the rules library.
 func (g *Game) autoClaimDraws() {
+	key := positionKey(g.inner.FEN())
+	g.repetitions[key]++
 	if g.inner.Outcome() != notchess.NoOutcome {
 		return
 	}
-	for _, m := range g.inner.EligibleDraws() {
-		if m == notchess.FiftyMoveRule || m == notchess.ThreefoldRepetition {
-			_ = g.inner.Draw(m)
-			return
-		}
+	reason := ReasonInProgress
+	if g.repetitions[key] >= 3 {
+		reason = ReasonThreefold
+	} else if g.inner.Position().HalfMoveClock() >= 100 {
+		reason = ReasonFiftyMove
+	}
+	if reason != "" {
+		_ = g.inner.Draw(notchess.DrawOffer)
+		g.reason = reason
 	}
 }
 
@@ -187,11 +239,7 @@ func (g *Game) SideToMove() Side {
 // tag on Move records, so a FEN-loaded position with the side already in
 // check reads as false until a move is made).
 func (g *Game) InCheck() bool {
-	moves := g.inner.Moves()
-	if len(moves) == 0 {
-		return false
-	}
-	return moves[len(moves)-1].HasTag(notchess.Check)
+	return g.lastCheck
 }
 
 // HalfmoveClock returns plies since the last capture or pawn move.
@@ -201,19 +249,11 @@ func (g *Game) HalfmoveClock() int {
 
 // MovesUCI returns the move history in UCI long algebraic notation.
 func (g *Game) MovesUCI() []string {
-	moves, positions := g.inner.Moves(), g.inner.Positions()
-	for i := len(g.uciHistory); i < len(moves); i++ {
-		g.uciHistory = append(g.uciHistory, (notchess.UCINotation{}).Encode(positions[i], moves[i]))
-	}
 	return append([]string(nil), g.uciHistory...)
 }
 
 // MovesSAN returns the move history in standard algebraic notation.
 func (g *Game) MovesSAN() []string {
-	moves, positions := g.inner.Moves(), g.inner.Positions()
-	for i := len(g.sanHistory); i < len(moves); i++ {
-		g.sanHistory = append(g.sanHistory, (notchess.AlgebraicNotation{}).Encode(positions[i], moves[i]))
-	}
 	return append([]string(nil), g.sanHistory...)
 }
 
@@ -254,5 +294,26 @@ func (g *Game) Adjudicate(outcome Outcome, reason Reason) error {
 
 // PGN returns the game encoded as PGN.
 func (g *Game) PGN() string {
-	return g.inner.String()
+	// Reconstruct the complete rules-library record only for PGN export;
+	// tournament move processing uses the retained UCI and SAN histories.
+	history := notchess.NewGame()
+	if g.startFEN != "" {
+		opt, _ := notchess.FEN(g.startFEN)
+		history = notchess.NewGame(opt)
+	}
+	for _, uci := range g.uciHistory {
+		move, err := notchess.UCINotation{}.Decode(history.Position(), uci)
+		if err == nil {
+			_ = history.Move(move)
+		}
+	}
+	switch g.Outcome() {
+	case Drawn:
+		_ = history.Draw(notchess.DrawOffer)
+	case WhiteWins:
+		history.Resign(notchess.Black)
+	case BlackWins:
+		history.Resign(notchess.White)
+	}
+	return history.String()
 }
