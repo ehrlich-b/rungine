@@ -34,6 +34,8 @@ func TestComplianceCLI(t *testing.T) {
 		{"shutdown info", []string{"--compliance", engine, "--mode", "quit-info"}, 0, ""},
 		{"equals", []string{"--compliance=" + engine, "--mode", "valid"}, 0, ""},
 		{"illegal", []string{"--compliance", engine, "--mode", "illegal-bestmove"}, 1, "bestmove"},
+		{"handshake bestmove", []string{"--compliance", engine, "--mode", "handshake-bestmove"}, 1, "bestmove"},
+		{"handshake legal bestmove", []string{"--compliance", engine, "--mode", "handshake-legal-bestmove"}, 1, "bestmove"},
 		{"malformed", []string{"--compliance", engine, "--mode", "malformed-info"}, 1, "info"},
 		{"trailing malformed", []string{"--compliance", engine, "--mode", "trailing-info"}, 1, "info"},
 		{"quit malformed", []string{"--compliance", engine, "--mode", "quit-malformed-info"}, 1, "info"},

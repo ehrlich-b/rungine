@@ -355,6 +355,8 @@ func (s *complianceSession) handshake() error {
 			if err := s.info(fields[1:]); err != nil {
 				return protocolError("info", "%v", err)
 			}
+		case "bestmove":
+			return protocolError("bestmove", "unsolicited bestmove: %s", line)
 		case "uciok":
 			if len(fields) != 1 {
 				return protocolError("uciok", "invalid uciok: %s", line)

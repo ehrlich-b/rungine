@@ -27,6 +27,8 @@ func TestComplianceFaults(t *testing.T) {
 		{"info-extension", "", ""},
 		{"quit-info", "", ""},
 		{"no-uciok", "uciok", "uciok"},
+		{"handshake-bestmove", "bestmove", "uciok"},
+		{"handshake-legal-bestmove", "bestmove", "uciok"},
 		{"illegal-bestmove", "bestmove", "go depth"},
 		{"malformed-info", "info", "go depth"},
 		{"ignored-stop", "stop", "stop"},

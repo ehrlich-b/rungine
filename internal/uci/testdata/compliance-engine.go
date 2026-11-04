@@ -40,6 +40,12 @@ func main() {
 				fmt.Println("option name Path type string default")
 				fmt.Println("option name Clear Hash type button")
 			}
+			if mode == "handshake-bestmove" {
+				fmt.Println("bestmove e2e5")
+			}
+			if mode == "handshake-legal-bestmove" {
+				fmt.Println("bestmove e2e4")
+			}
 			if mode != "no-uciok" {
 				fmt.Println("uciok")
 			}
