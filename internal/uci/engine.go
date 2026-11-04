@@ -37,10 +37,11 @@ type Engine struct {
 	analysisID  string
 	positionFEN string
 
-	outputCh   chan ParsedLine
-	infoCh     chan AnalysisInfo
-	bestMoveCh chan BestMove
-	doneCh     chan struct{}
+	outputCh    chan ParsedLine
+	infoCh      chan AnalysisInfo
+	bestMoveCh  chan BestMove
+	doneCh      chan struct{}
+	goStartedAt time.Time
 
 	mu     sync.Mutex
 	ctx    context.Context
@@ -223,7 +224,21 @@ func (e *Engine) Go(params GoParams) error {
 	e.setState(EngineStateThinking)
 
 	cmd := BuildGoCommand(params)
-	return e.sendCommand(cmd)
+	started, err := e.sendCommandAt(cmd)
+	if err == nil {
+		e.mu.Lock()
+		e.goStartedAt = started
+		e.mu.Unlock()
+	}
+	return err
+}
+
+// GoStartedAt is the last go command's dispatch time. Command construction,
+// allocation and waiting for the command lock precede this clock boundary.
+func (e *Engine) GoStartedAt() time.Time {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.goStartedAt
 }
 
 // SetAnalysisContext associates subsequent info output with one position.
@@ -377,16 +392,23 @@ func (e *Engine) handleLine(line ParsedLine) {
 }
 
 func (e *Engine) sendCommand(cmd string) error {
+	_, err := e.sendCommandAt(cmd)
+	return err
+}
+
+func (e *Engine) sendCommandAt(cmd string) (time.Time, error) {
+	// Build the complete wire buffer before starting a search clock; allocation
+	// assists here belong to the runner, not the engine's thinking budget.
+	wire := []byte(cmd + "\n")
 	e.mu.Lock()
 	defer e.mu.Unlock()
-
 	if e.stdin == nil {
-		return ErrEngineNotRunning
+		return time.Time{}, ErrEngineNotRunning
 	}
-
 	e.logger.Debug("sending command", "cmd", cmd)
-	_, err := fmt.Fprintln(e.stdin, cmd)
-	return err
+	started := time.Now()
+	_, err := e.stdin.Write(wire)
+	return started, err
 }
 
 func (e *Engine) readLoop() {

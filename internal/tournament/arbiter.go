@@ -294,6 +294,14 @@ func (a *Arbiter) Run(ctx context.Context) (*Result, error) {
 			return result, nil
 		}
 
+		// A process engine can identify the wire-dispatch boundary. Its Go
+		// method may allocate or wait for locks before it writes the command.
+		if timed, ok := engine.(interface{ GoStartedAt() time.Time }); ok {
+			if sent := timed.GoStartedAt(); !sent.IsZero() {
+				moveStart = sent
+			}
+		}
+
 		bm, info, hasInfo, err := a.awaitBestMove(ctx, engine, deadline, side)
 		elapsed := time.Since(moveStart)
 		if !bm.ReceivedAt.IsZero() && !bm.ReceivedAt.Before(moveStart) {

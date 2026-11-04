@@ -282,3 +282,30 @@ func TestPositionPreparationIsOffClock(t *testing.T) {
 		t.Fatalf("position preparation consumed the clock: %+v", result)
 	}
 }
+
+type delayedDispatchEngine struct {
+	*instantEngine
+	started time.Time
+}
+
+func (e *delayedDispatchEngine) Go(p uci.GoParams) error {
+	time.Sleep(20 * time.Millisecond)
+	e.started = time.Now()
+	return e.instantEngine.Go(p)
+}
+func (e *delayedDispatchEngine) GoStartedAt() time.Time { return e.started }
+func TestClockStartsAtGoDispatch(t *testing.T) {
+	trace := &overheadTrace{}
+	w := &delayedDispatchEngine{instantEngine: &instantEngine{moves: []string{"e2e4"}, best: make(chan uci.BestMove, 1), info: make(chan uci.AnalysisInfo), trace: trace}}
+	a, err := New(Config{White: w, Black: newScripted(nil), TimeControl: TimeControl{Initial: 10 * time.Millisecond}, MaxPlies: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := a.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Moves) != 1 || result.Moves[0].Elapsed >= 10*time.Millisecond {
+		t.Fatalf("runner preparation charged to engine: %+v", result)
+	}
+}

@@ -99,3 +99,21 @@ func TestReadinessDoesNotRepublishSearchOutput(t *testing.T) {
 		t.Fatalf("readiness republished old analysis: got %d updates", count)
 	}
 }
+
+func TestGoDispatchTimestamp(t *testing.T) {
+	e := NewEngine("instant", "unused")
+	e.state = EngineStateReady
+	e.stdin = &recordingWriteCloser{}
+	before := time.Now()
+	if err := e.Go(GoParams{WhiteTime: time.Second, BlackTime: time.Second}); err != nil {
+		t.Fatal(err)
+	}
+	after := time.Now()
+	started := e.GoStartedAt()
+	if started.IsZero() || started.Before(before) || started.After(after) {
+		t.Fatalf("invalid go dispatch time %s", started)
+	}
+	if !strings.HasPrefix(e.stdin.(*recordingWriteCloser).String(), "go wtime 1000 btime 1000\n") {
+		t.Fatal("go was not dispatched")
+	}
+}
