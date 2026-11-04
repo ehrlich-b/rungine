@@ -70,3 +70,32 @@ func TestNewGameWaitsForReady(t *testing.T) {
 		t.Fatal("setup ignored readyok")
 	}
 }
+
+func TestReadinessDoesNotRepublishSearchOutput(t *testing.T) {
+	e := NewEngine("instant", "unused")
+	e.ctx = context.Background()
+	e.state = EngineStateThinking
+	e.stdout = io.NopCloser(strings.NewReader("info depth 2 score cp 0\nbestmove e2e4\nreadyok\n"))
+	e.outputCh = make(chan ParsedLine, 10)
+	e.infoCh = make(chan AnalysisInfo, 10)
+	e.bestMoveCh = make(chan BestMove, 10)
+	e.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	e.readLoop()
+	if err := e.waitFor("readyok", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for range e.bestMoveCh {
+		count++
+	}
+	if count != 1 {
+		t.Fatalf("readiness republished old bestmove: got %d moves", count)
+	}
+	count = 0
+	for range e.infoCh {
+		count++
+	}
+	if count != 1 {
+		t.Fatalf("readiness republished old analysis: got %d updates", count)
+	}
+}

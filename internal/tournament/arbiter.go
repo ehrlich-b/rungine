@@ -490,6 +490,15 @@ func (a *Arbiter) broadcastPosition(result *Result) bool {
 			return true
 		}
 	}
+	for _, side := range []chess.Side{chess.White, chess.Black} {
+		engine, name := a.engineFor(side)
+		if ready, ok := engine.(interface{ IsReady(time.Duration) error }); ok {
+			if err := ready.IsReady(5 * time.Second); err != nil {
+				a.adjudicateForfeit(result, side, name, chess.ReasonEngineFailure, fmt.Errorf("position readiness: %w", err))
+				return true
+			}
+		}
+	}
 	return false
 }
 

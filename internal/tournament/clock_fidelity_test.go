@@ -2,6 +2,7 @@ package tournament
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"sort"
@@ -27,6 +28,7 @@ type overheadTrace struct {
 }
 
 func (e *instantEngine) SetPosition(_ string, _ []string) error { return nil }
+func (e *instantEngine) IsReady(time.Duration) error            { return nil }
 func (e *instantEngine) Go(_ uci.GoParams) error {
 	now := time.Now()
 	if !e.trace.last.IsZero() {
@@ -243,5 +245,40 @@ func TestQueuedBestMovePrecedesInfoCallback(t *testing.T) {
 		if err != nil || bm.Move != "e2e4" || !hasInfo || info.Depth != 2 || calls != 1 {
 			t.Fatalf("bestmove=%+v info=%+v hasInfo=%v calls=%d err=%v", bm, info, hasInfo, calls, err)
 		}
+	}
+}
+
+type pendingPositionEngine struct {
+	*instantEngine
+	ready bool
+}
+
+func (e *pendingPositionEngine) SetPosition(_ string, _ []string) error { e.ready = false; return nil }
+func (e *pendingPositionEngine) IsReady(time.Duration) error {
+	// Engine-side position preparation takes longer than its whole clock.
+	time.Sleep(10 * time.Millisecond)
+	e.ready = true
+	return nil
+}
+func (e *pendingPositionEngine) Go(p uci.GoParams) error {
+	if !e.ready {
+		return fmt.Errorf("go reached engine before position preparation completed")
+	}
+	return e.instantEngine.Go(p)
+}
+func TestPositionPreparationIsOffClock(t *testing.T) {
+	trace := &overheadTrace{}
+	w := &pendingPositionEngine{instantEngine: &instantEngine{moves: []string{"e2e4"}, best: make(chan uci.BestMove, 1), info: make(chan uci.AnalysisInfo), trace: trace}}
+	b := &pendingPositionEngine{instantEngine: &instantEngine{best: make(chan uci.BestMove, 1), info: make(chan uci.AnalysisInfo), trace: trace}}
+	a, err := New(Config{White: w, Black: b, TimeControl: TimeControl{Initial: 5 * time.Millisecond}, MaxPlies: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := a.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Moves) != 1 || result.Reason == chess.ReasonTimeForfeit {
+		t.Fatalf("position preparation consumed the clock: %+v", result)
 	}
 }

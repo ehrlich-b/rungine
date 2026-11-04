@@ -406,11 +406,15 @@ func (e *Engine) readLoop() {
 			bm.ReceivedAt = receivedAt
 			parsed.Data = bm
 		}
-		// outputCh is only consumed during init (waitFor uciok/readyok).
-		// Once the engine is in normal play, nothing reads it, so the
-		// send must be non-blocking — otherwise it eventually fills and
-		// stalls the read loop, which strands the bestmove and triggers
-		// a spurious time forfeit.
+		// Search output has exactly one dispatch path. Keeping it out of the
+		// control queue avoids channel churn during play and prevents a later
+		// isready wait from redispatching a previous bestmove.
+		if parsed.Type == "info" || parsed.Type == "bestmove" {
+			e.handleLine(parsed)
+			continue
+		}
+		// Keep control responses available for initialization/readiness waits.
+
 		select {
 		case e.outputCh <- parsed:
 		case <-e.ctx.Done():
