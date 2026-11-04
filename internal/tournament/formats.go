@@ -68,13 +68,18 @@ func BuildMatch(spec MatchSpec) []Pairing {
 		}
 		opening := pickOpening(spec.Openings, g, spec.PairMode)
 		gameNum := spec.StartGameNumber + g
+		pairStart := 0
+		if spec.PairMode {
+			pairStart = spec.StartGameNumber + 2*(g/2)
+		}
 		pairings = append(pairings, Pairing{
-			GameNumber: gameNum,
-			Round:      strconv.Itoa(gameNum),
-			White:      w,
-			Black:      b,
-			StartFEN:   opening.StartFEN,
-			StartMoves: opening.StartMoves,
+			GameNumber:          gameNum,
+			PairStartGameNumber: pairStart,
+			Round:               strconv.Itoa(gameNum),
+			White:               w,
+			Black:               b,
+			StartFEN:            opening.StartFEN,
+			StartMoves:          opening.StartMoves,
 		})
 	}
 	return pairings

@@ -2,6 +2,7 @@ package tournament
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"testing"
@@ -78,7 +79,7 @@ func TestPairedProgressOutOfOrder(t *testing.T) {
 
 func TestPairedStopperBoundaryAndInflight(t *testing.T) {
 	c := SPRTConfig{Elo0: 0, Elo1: 100, Alpha: .05, Beta: .05, PairMode: true}
-	pairings := BuildMatch(MatchSpec{White: EngineSpec{Name: "A"}, Black: EngineSpec{Name: "B"}, Games: 200, PairMode: true})
+	pairings := BuildMatch(MatchSpec{White: EngineSpec{Name: "A"}, Black: EngineSpec{Name: "B"}, Games: 200, PairMode: true, StartGameNumber: 2})
 	decisions := 0
 	var last SPRTResult
 	stop := NewSPRTStopperWithProgress(c, "A", func(r SPRTResult) { last = r }, func(SPRTResult) { decisions++ })
@@ -94,6 +95,41 @@ func TestPairedStopperBoundaryAndInflight(t *testing.T) {
 	}
 	if decisions != 1 || last.Decision != SPRTAcceptH1 || last.Games != 200 || last.Pairs != 100 {
 		t.Fatalf("decisions=%d result=%+v", decisions, last)
+	}
+}
+
+func TestPairedProgressStartGameNumber(t *testing.T) {
+	for _, start := range []int{1, 2, 17, 18} {
+		for _, order := range [][]int{{0, 1, 2, 3, 4, 5}, {3, 2, 5, 0, 4, 1}, {5, 4, 3, 2, 1, 0}} {
+			t.Run(fmt.Sprintf("start=%d/order=%v", start, order), func(t *testing.T) {
+				c := SPRTConfig{Elo0: 0, Elo1: 10, Alpha: .05, Beta: .05, PairMode: true}
+				pairings := BuildMatch(MatchSpec{
+					White: EngineSpec{Name: "A"}, Black: EngineSpec{Name: "B"},
+					Games: 6, PairMode: true, StartGameNumber: start,
+					// Reuse the first opening as well as using a distinct opening:
+					// matching neighboring completions by opening alone is ambiguous.
+					Openings: []Opening{{StartMoves: []string{"e2e4"}}, {StartMoves: []string{"d2d4"}}},
+				})
+				results := []chess.Outcome{chess.WhiteWins, chess.Drawn, chess.BlackWins, chess.WhiteWins, chess.Drawn, chess.BlackWins}
+				outcomes := make([]GameOutcome, len(pairings))
+				for i, p := range pairings {
+					outcomes[i] = GameOutcome{Pairing: p, Result: &Result{Outcome: results[i]}}
+				}
+				var latest SPRTResult
+				stop := NewSPRTStopperWithProgress(c, "A", func(r SPRTResult) { latest = r }, nil)
+				for _, i := range order {
+					stop(outcomes[i])
+				}
+				want := c.EvaluateOutcomes(outcomes, "A")
+				if latest != want || latest.Pairs != 3 || latest.LLR == 0 {
+					t.Fatalf("live %+v != final %+v", latest, want)
+				}
+				stop(outcomes[order[0]])
+				if latest != want {
+					t.Fatal("duplicate changed tally")
+				}
+			})
+		}
 	}
 }
 

@@ -155,7 +155,10 @@ func NewSPRTStopperWithProgress(c SPRTConfig, candidateName string, onProgress, 
 			w++
 		}
 		if c.PairMode && number > 0 {
-			key := (number - 1) / 2
+			key := o.Pairing.PairStartGameNumber
+			if key == 0 {
+				key = 2*((number-1)/2) + 1
+			}
 			if other, ok := pending[key]; ok {
 				pair := []GameOutcome{other, o}
 				if other.Pairing.GameNumber > number {

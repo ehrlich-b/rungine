@@ -39,6 +39,12 @@ type Pairing struct {
 	// pairings so output can be correlated.
 	GameNumber int
 
+	// PairStartGameNumber identifies the first game of an opening pair.
+	// BuildMatch sets it in pair mode, independently of starting-number parity.
+	// Zero retains the conventional (1, 2), (3, 4), ... grouping for callers
+	// that construct pairings directly.
+	PairStartGameNumber int
+
 	// Round populates the PGN [Round] tag.
 	Round string
 
