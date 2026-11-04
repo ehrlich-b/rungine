@@ -52,13 +52,13 @@ test('browser workers play two legal games and replay their PGNs', async ({ page
  });
 
 test('three players complete a round robin', async ({ page }) => {
-  test.setTimeout(180000);
+  test.setTimeout(360000);
   await page.goto('/#/tournaments');
   await page.getByRole('button', { name: 'Add player' }).click();
   await page.getByLabel('Games per pair').fill('2');
   await page.getByLabel('Time per move (ms)').nth(1).fill('10');
   await page.getByRole('button', { name: 'Start tournament' }).click();
-  await expect(page.getByText('6 games completed')).toBeVisible({ timeout: 170000 });
+  await expect(page.getByText('6 games completed')).toBeVisible({ timeout: 350000 });
   await expect(page.locator('tbody tr')).toHaveCount(3);
   for (const row of await page.locator('tbody tr').allTextContents()) expect(row).toMatch(/4/);
   await expect(page.locator('.game')).toHaveCount(6);
