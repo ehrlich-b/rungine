@@ -166,13 +166,13 @@ func TestParseWithNAGs(t *testing.T) {
 		move string
 		nags []int
 	}{
-		{"e4", []int{1}},    // !
-		{"e5", []int{2}},    // ?
-		{"Nf3", []int{3}},   // !!
-		{"Nc6", []int{4}},   // ??
-		{"Bb5", []int{5}},   // !?
-		{"a6", []int{6}},    // ?!
-		{"Ba4", []int{10}},  // $10
+		{"e4", []int{1}},   // !
+		{"e5", []int{2}},   // ?
+		{"Nf3", []int{3}},  // !!
+		{"Nc6", []int{4}},  // ??
+		{"Bb5", []int{5}},  // !?
+		{"a6", []int{6}},   // ?!
+		{"Ba4", []int{10}}, // $10
 	}
 
 	node := game.Moves.Next
@@ -503,5 +503,30 @@ func TestAddMove(t *testing.T) {
 	mainLine := game.MainLine()
 	if len(mainLine) != 2 {
 		t.Errorf("MainLine() len = %d, want 2", len(mainLine))
+	}
+}
+
+func TestUnclosedVariation(t *testing.T) {
+	for _, tc := range []struct {
+		name, input, location string
+		next                  bool
+	}{
+		{"eof", "1. e4 (1. d4", "line 1, column 13", false},
+		{"result", "1. e4 (1. d4 1-0", "line 1, column 14", false},
+		{"tag", "1. e4 (1. d4\n[Event \"Next\"]\n1. d4 *", "line 2, column 1", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := NewParser(strings.NewReader(tc.input))
+			g, err := p.ParseGame()
+			if g != nil || err == nil || !strings.Contains(err.Error(), tc.location) {
+				t.Fatalf("game=%v error=%v, want %s", g, err, tc.location)
+			}
+			if tc.next {
+				g, err = p.ParseGame()
+				if err != nil || g.Tags[TagEvent] != "Next" {
+					t.Fatalf("next game=%v error=%v", g, err)
+				}
+			}
+		})
 	}
 }

@@ -63,15 +63,15 @@ type MoveNode struct {
 type TokenType int
 
 const (
-	TokenEOF TokenType = iota
-	TokenTag           // [Event "..."]
-	TokenMove          // e4, Nf3, O-O
-	TokenComment       // {text} or ;text
-	TokenNAG           // $1, !, ?, !!, ??, !?, ?!
-	TokenVariationStart // (
-	TokenVariationEnd   // )
-	TokenResult        // 1-0, 0-1, 1/2-1/2, *
-	TokenMoveNumber    // 1., 1...
+	TokenEOF            TokenType = iota
+	TokenTag                      // [Event "..."]
+	TokenMove                     // e4, Nf3, O-O
+	TokenComment                  // {text} or ;text
+	TokenNAG                      // $1, !, ?, !!, ??, !?, ?!
+	TokenVariationStart           // (
+	TokenVariationEnd             // )
+	TokenResult                   // 1-0, 0-1, 1/2-1/2, *
+	TokenMoveNumber               // 1., 1...
 )
 
 // Token represents a PGN token.
@@ -391,6 +391,13 @@ func (p *Parser) ParseGame() (*Game, error) {
 			return nil, err
 		}
 
+		if len(variationStack) > 0 && (tok.Type == TokenEOF || tok.Type == TokenResult || tok.Type == TokenTag) {
+			if tok.Type == TokenTag {
+				p.tokenizer.peeked = &tok
+			}
+			return nil, fmt.Errorf("%w: unclosed variation at line %d, column %d", ErrUnmatchedParen, tok.Line, tok.Col)
+		}
+
 		switch tok.Type {
 		case TokenEOF:
 			game.Moves = root
@@ -463,6 +470,7 @@ func (p *Parser) ParseGame() (*Game, error) {
 
 		case TokenTag:
 			// Tag in movetext starts new game
+			p.tokenizer.peeked = &tok
 			game.Moves = root
 			if game.Result == "" {
 				game.Result = game.Tags[TagResult]
