@@ -219,3 +219,76 @@ func TestPGNBookCustomFENAndMissingResult(t *testing.T) {
 		t.Fatalf("lost metadata: %+v", book)
 	}
 }
+
+func TestPGNFENPositionLegality(t *testing.T) {
+	for _, tc := range []struct {
+		name, fen, move, reason string
+	}{
+		{"nonmoving black checked", "4k3/8/8/8/8/8/8/K3R3 w - - 0 1", "Ka2", "nonmoving king is in check"},
+		{"nonmoving white checked", "k3r3/8/8/8/8/8/8/4K3 b - - 0 1", "Ka7", "nonmoving king is in check"},
+		{"adjacent kings", "8/8/8/8/8/8/4k3/4K3 w - - 0 1", "Kf1", "nonmoving king is in check"},
+		{"back rank pawn", "4k3/8/8/8/8/8/8/P3K3 w - - 0 1", "Kf1", "pawn on back rank"},
+		{"nine white pawns", "4k3/8/8/8/8/P7/PPPPPPPP/4K3 w - - 0 1", "a4", "more than eight white pawns"},
+		{"active king checked", "4k3/8/8/8/8/8/8/K3R3 b - - 0 1", "Kd7", ""},
+		{"valid start", "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", "e4", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			text := "[Event \"Position\"]\n[FEN \"" + tc.fen + "\"]\n\n" + tc.move + " *"
+			book, err := LoadOpeningsFromPGN(strings.NewReader(text), 1)
+			if tc.reason == "" {
+				if err != nil || len(book) != 1 || book[0].StartFEN != tc.fen {
+					t.Fatalf("book = %+v, error = %v", book, err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "line 2 FEN:") || !strings.Contains(err.Error(), tc.reason) || len(book) != 0 {
+				t.Fatalf("book = %+v, error = %v; want line 2 FEN: %s", book, err, tc.reason)
+			}
+		})
+	}
+}
+
+func TestEPDPawnCounts(t *testing.T) {
+	for _, tc := range []struct {
+		name, position, reason string
+	}{
+		{"nine white", "4k3/8/8/8/8/P7/PPPPPPPP/4K3 w - -", "more than eight white pawns"},
+		{"nine black", "4k3/pppppppp/p7/8/8/8/8/4K3 b - -", "more than eight black pawns"},
+		{"eight each", "4k3/pppppppp/8/8/8/8/PPPPPPPP/4K3 w - -", ""},
+		{"promoted piece", "4k3/pppppppp/8/8/8/Q7/1PPPPPPP/Q3K3 w - -", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			book, err := LoadOpeningsFromEPD(strings.NewReader("# book\n" + tc.position))
+			if tc.reason == "" {
+				if err != nil || len(book) != 1 {
+					t.Fatalf("book = %+v, error = %v", book, err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "line 2:") || !strings.Contains(err.Error(), tc.reason) || len(book) != 0 {
+				t.Fatalf("book = %+v, error = %v; want line 2: %s", book, err, tc.reason)
+			}
+		})
+	}
+}
+
+func TestPGNOptionalDrawContinuations(t *testing.T) {
+	for _, tc := range []struct {
+		name, text  string
+		plies, want int
+		line        string
+	}{
+		{"threefold sampled prefix", "1. Nf3 Nf6 2. Ng1 Ng8 3. Nf3 Nf6 4. Ng1 Ng8 5. e4 *", 1, 1, ""},
+		{"threefold full line", "1. Nf3 Nf6 2. Ng1 Ng8 3. Nf3 Nf6 4. Ng1 Ng8 5. e4 *", 9, 9, ""},
+		{"fifty move continuation", "[FEN \"4k2r/8/8/8/8/8/8/R3K3 w - - 99 1\"]\n1. Ra2 Rh7 2. Ra3 *", 3, 3, ""},
+		{"illegal after repetition", "1. Nf3 Nf6 2. Ng1 Ng8 3. Nf3 Nf6 4. Ng1 Ng8\n5. e5 *", 1, 0, "line 2:"},
+		{"illegal after mate", "1. f3 e5 2. g4 Qh4#\n3. a3 *", 1, 0, "line 2:"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			book, err := LoadOpeningsFromPGN(strings.NewReader(tc.text), tc.plies)
+			if tc.line != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.line) || len(book) != 0 {
+					t.Fatalf("book = %+v, error = %v; want %s", book, err, tc.line)
+				}
+			} else if err != nil || len(book) != 1 || len(book[0].StartMoves) != tc.want {
+				t.Fatalf("book = %+v, error = %v", book, err)
+			}
+		})
+	}
+}

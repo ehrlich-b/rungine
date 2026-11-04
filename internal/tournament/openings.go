@@ -7,7 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"rungine/internal/chess"
+	notchess "github.com/notnil/chess"
+
 	"rungine/internal/pgn"
 )
 
@@ -47,23 +48,28 @@ func LoadOpeningsFromPGN(r io.Reader, samplePly int) ([]Opening, error) {
 			break
 		}
 
-		cg := chess.NewGame()
+		pos := notchess.StartingPosition()
 		if fen := game.Tags["FEN"]; fen != "" {
-			cg, err = chess.FromFEN(fen)
-			if err != nil {
+			if err := validateOpeningPosition(fen); err != nil {
+				return nil, fmt.Errorf("openings: line %d FEN: %w", game.TagLines["FEN"], err)
+			}
+			pos = &notchess.Position{}
+			if err := pos.UnmarshalText([]byte(fen)); err != nil {
 				return nil, fmt.Errorf("openings: line %d FEN: %w", game.TagLines["FEN"], err)
 			}
 		}
 		// Validate the whole line, including moves beyond the sampled prefix.
+		// Book validation checks legal moves without claiming optional draws.
 		var uciMoves []string
 		for node := game.Moves.Next; node != nil; node = node.Next {
-			if err := cg.PushSAN(node.Move); err != nil {
+			move, err := (notchess.AlgebraicNotation{}).Decode(pos, node.Move)
+			if err != nil {
 				return nil, fmt.Errorf("openings: line %d: %w", node.Line, err)
 			}
 			if len(uciMoves) < samplePly {
-				history := cg.MovesUCI()
-				uciMoves = append(uciMoves, history[len(history)-1])
+				uciMoves = append(uciMoves, (notchess.UCINotation{}).Encode(pos, move))
 			}
+			pos = pos.Update(move)
 		}
 		if len(uciMoves) < samplePly {
 			continue
@@ -176,7 +182,7 @@ func parseEPD(text string) (Opening, error) {
 		}
 	}
 	o.StartFEN = strings.Join(fields, " ") + " " + half + " " + full
-	if err := validateEPDPosition(o.StartFEN); err != nil {
+	if err := validateOpeningPosition(o.StartFEN); err != nil {
 		return o, err
 	}
 	return o, nil
