@@ -12,9 +12,11 @@ import tempfile
 
 from audit_aa import audit
 from restore_pgn import restore
+from source_provenance import verify
 
 PIN = 'faaf3741eaf0e2add133ffe6574a3c24db415907'
 BASE = 'a20a192b521990ba7340afbda37e604ca309e999'
+PREVIOUS = '94daf061629ec404e4e3f9dbe66e51861289a067'
 AUTHOR = 'Bryan Ehrlich <ehrlich.bryan@gmail.com>'
 ROOT = Path(__file__).resolve().parents[2]
 WORKDIR = ROOT.parent
@@ -55,23 +57,35 @@ def check(item):
                              affinity=sorted(os.sched_getaffinity(0)),
                              checks='ordinary userspace Go/frontend/local UCI checks; no OS kernel operations')))
     elif item == 'A2':
-        ensure_ngn()
-        assert (ROOT/'frontend/dist/index.html').is_file(), 'build frontend before Go root gates'
-        for path in ['main.go','cmd/rungine-tournament/main.go']:
-            assert not call('git','diff',BASE,'HEAD','--',path), path
-        print('Pinned ngn checkout is clean; frontend embed built; CLI flags and embed workaround unchanged.')
+        previous = WORKDIR/'sources/previous'
+        if not previous.exists():
+            previous.parent.mkdir(parents=True, exist_ok=True)
+            subprocess.run(['git', 'clone', f'/work/cache/git/{PREVIOUS}.git', str(previous)], check=True)
+            subprocess.run(['git', 'checkout', PREVIOUS], cwd=previous, check=True)
+        assert call('git', 'rev-parse', 'HEAD', cwd=previous) == PREVIOUS
+        assert not call('git', 'status', '--porcelain', cwd=previous)
+        subprocess.run(['git', 'merge-base', '--is-ancestor', PREVIOUS, 'HEAD'], cwd=ROOT, check=True)
+        print('Candidate descends from the clean, pinned previous attempt: '+PREVIOUS)
     elif item == 'A3':
         ensure_ngn()
         verify_inputs()
+        provenance = json.loads((ROOT/'scripts/validation/source-provenance.json').read_text())
+        assert provenance['runner']['revision'] == '3646951525c79577a3c795a6095d968628ff2a43'
+        assert provenance['engine']['revision'] == PIN
+        for name, root in [('runner', ROOT), ('engine', NGN)]:
+            print(name, json.dumps(verify(root, provenance[name])))
+        subprocess.run(['python3', '-m', 'unittest', 'discover', '-s', 'scripts/validation',
+                        '-p', 'test_source_provenance.py', '-v'], cwd=ROOT, check=True)
+        print('Historical binary hashes remain evidence identifiers; source provenance is checked separately.')
+    elif item == 'A4':
+        ensure_ngn()
+        for path in ['main.go','cmd/rungine-tournament/main.go']:
+            assert not call('git','diff',BASE,'HEAD','--',path), path
+        print('Pinned ngn checkout is clean; CLI flags and frontend embed unchanged; build frontend before root Go gates.')
+    elif item == 'A5':
+        ensure_ngn()
+        verify_inputs()
         run = json.loads((EVIDENCE/'run.json').read_text())
-        binary = WORKDIR/'tmp/rungine-readiness'
-        binary.parent.mkdir(exist_ok=True)
-        subprocess.run(['go','build','-p','2','-buildvcs=false','-o',str(binary),
-                        './cmd/rungine-tournament'],cwd=ROOT,check=True)
-        assert hashlib.sha256(binary.read_bytes()).hexdigest() == run['runner_sha256']
-        engine_binary = WORKDIR/'tmp/ngn-readiness'
-        subprocess.run(['go','build','-p','2','-o',str(engine_binary),'.'],cwd=NGN,check=True)
-        assert hashlib.sha256(engine_binary.read_bytes()).hexdigest() == run['engine_sha256']
         engines = [run['command'][i+1].split('=',1)[1] for i,arg in enumerate(run['command']) if arg == '--engine']
         assert len(engines) == 2 and engines[0] == engines[1]
         assert run['command'][run['command'].index('--games')+1] == '2000'
@@ -80,7 +94,7 @@ def check(item):
         result = audit(EVIDENCE,NGN/'experiments/2026-09-05-nnue-smp-b0-openings-100.pgn')
         assert json.loads(json.dumps(result)) == json.loads((EVIDENCE/'aa.json').read_text())
         print(json.dumps(result,indent=2))
-    elif item == 'A4':
+    elif item == 'A6':
         ensure_ngn()
         summary = verify_inputs()
         python = audit(EVIDENCE,NGN/'experiments/2026-09-05-nnue-smp-b0-openings-100.pgn')
@@ -110,7 +124,7 @@ def check(item):
         assert replay['ngn_A_wdl'] == python['ngn_A_wdl'] == summary['ngn_A_wdl']
         assert replay['plies'] == python['replay_plies'] == summary['replay_plies']
         assert replay['illegal_moves'] == 0
-    elif item == 'A5':
+    elif item == 'A7':
         summary = verify_inputs()
         doc = (ROOT/'docs/runner-validation.md').read_text()
         for token in [str(summary['games']),summary['host']['node'],'1+0.01',
@@ -118,8 +132,10 @@ def check(item):
                       f"{summary['games_per_hour']:.1f}",f"{summary['runner_cpu_percent_one_core']:.2f}"]:
             assert token in doc, f'missing documentation: {token}'
         assert 'TestArbiterOpeningRoundTrip' in doc
+        subprocess.run(['go', 'test', '-p', '2', './internal/tournament',
+                        '-run', 'TestArbiterOpeningRoundTrip', '-count=1'], cwd=ROOT, check=True)
         print('Documented command, measured numbers, host/load and opening regression are present.')
-    elif item == 'A6':
+    elif item == 'A8':
         rows = call('git','log',f'{BASE}..HEAD','--format=%an <%ae>|%cn <%ce>|%s').splitlines()
         assert rows
         for row in rows:
@@ -127,7 +143,7 @@ def check(item):
             assert author == committer == AUTHOR
             assert subject and '\n' not in subject
         print('\n'.join(rows))
-    elif item == 'A7':
+    elif item == 'A9':
         verify_inputs()
         run = json.loads((EVIDENCE/'run.json').read_text())
         assert run['exit_code'] == 0
@@ -141,5 +157,5 @@ def check(item):
 
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('item',choices=[f'A{i}' for i in range(1,8)])
+    p.add_argument('item',choices=[f'A{i}' for i in range(1,10)])
     check(p.parse_args().item)

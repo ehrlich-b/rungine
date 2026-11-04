@@ -113,9 +113,40 @@ histories and PGN replay through even/odd openings and a black-to-move FEN.
 The measured artifacts live outside the checkout: `../evidence/aa.json` is the
 summary; `../evidence/aa-final/` contains the lossless PGN, command, host snapshot,
 raw stdout/stderr, CPU/load samples and both audit outputs. The committed
-`scripts/validation/aa-inputs.json` pins their hashes. The A3 check rebuilds the
-current runner and requires its binary hash to match the measured executable.
-The pinned ngn source can be restored from the local Git cache for repeat audits.
+`scripts/validation/aa-inputs.json` pins their hashes. The pinned ngn source can
+be restored from the local Git cache for repeat audits.
+
+### Source provenance after relocation
+
+The original executables were built without `-trimpath`. Their hashes in
+`run.json` identify those measured binaries, but cannot identify rebuilds in
+another directory: Go embeds absolute source paths, and ngn's build metadata
+also records an absolute `default.pgo` path. The original binary hashes and
+measurement files are preserved unchanged. This check verifies source
+provenance separately; it makes no claim that new builds reproduce those bytes.
+
+`source-provenance.json` records the runner inputs at
+`3646951525c79577a3c795a6095d968628ff2a43` (the measured source with the opening
+fixes) and engine inputs at `faaf3741eaf0e2add133ffe6574a3c24db415907`.
+`source_provenance.py` discovers the current main-module dependency closure
+with `go list -deps -json`, hashes its selected source files, embedded assets,
+module files and default PGO profile, and requires the complete input map to
+match. It also verifies each manifest hash against the corresponding Git object
+at the recorded revision. This covers 17 runner inputs and 46 engine inputs,
+including the embedded neural network, without depending on checkout paths.
+The retained build-info log records the original toolchain and dependency
+version; the pinned module files preserve the dependency checksums.
+
+```sh
+nice -n 10 python3 scripts/validation/check_validation.py A3
+```
+
+The small real-Go-module regression accepts identical inputs in two different
+absolute directories and rejects edited Go code, module metadata, embedded
+content and added source files. A3 executes it as well as checking both actual
+source trees. Reusing the measured control avoids changing the experiment while
+repairing its verification; the Python audit and full ngn replay still validate
+all 2,000 retained games independently.
 
 The 2,659,630-byte compressed PGN is also retained as three consecutive
 `aa.pgn.gz.part-000` through `aa.pgn.gz.part-002` files, each at most 1 MiB.
