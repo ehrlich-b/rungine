@@ -207,7 +207,7 @@ func New(cfg Config) (*Arbiter, error) {
 	var openingMoves []MoveRecord
 	for _, mv := range cfg.StartMoves {
 		side := game.SideToMove()
-		if err := game.PushUCI(mv); err != nil {
+		if err := game.PushUCIWithoutDrawClaim(mv); err != nil {
 			return nil, fmt.Errorf("arbiter: apply start move %q: %w", mv, err)
 		}
 		sans := game.MovesSAN()

@@ -86,6 +86,17 @@ func FromFEN(text string) (*Game, error) {
 // After the move applies, threefold repetition and the fifty-move rule
 // are auto-claimed if eligible.
 func (g *Game) PushUCI(uci string) error {
+	return g.pushUCI(uci, true)
+}
+
+// PushUCIWithoutDrawClaim applies a legal forced opening move without claiming
+// optional threefold repetition or fifty-move draws. Mandatory game endings
+// remain enforced, and history is retained for subsequent PushUCI calls.
+func (g *Game) PushUCIWithoutDrawClaim(uci string) error {
+	return g.pushUCI(uci, false)
+}
+
+func (g *Game) pushUCI(uci string, claimDraws bool) error {
 	if g.Outcome() != Ongoing {
 		return errors.New("chess: game is over")
 	}
@@ -93,7 +104,7 @@ func (g *Game) PushUCI(uci string) error {
 	if err != nil {
 		return fmt.Errorf("chess: decode %q: %w", uci, err)
 	}
-	if err := g.pushMove(move); err != nil {
+	if err := g.pushMove(move, claimDraws); err != nil {
 		return fmt.Errorf("chess: illegal move %q: %w", uci, err)
 	}
 	return nil
@@ -110,7 +121,7 @@ func (g *Game) PushSAN(san string) error {
 	if err != nil {
 		return fmt.Errorf("chess: decode %q: %w", san, err)
 	}
-	if err := g.pushMove(move); err != nil {
+	if err := g.pushMove(move, true); err != nil {
 		return fmt.Errorf("chess: illegal move %q: %w", san, err)
 	}
 	return nil
@@ -145,7 +156,7 @@ func newGame(inner *notchess.Game, fen string) *Game {
 	}
 }
 
-func (g *Game) pushMove(move *notchess.Move) error {
+func (g *Game) pushMove(move *notchess.Move, claimDraws bool) error {
 	before := g.position
 	// Decode(UCI) does not check legality or attach move tags. Keep the legal
 	// move so SAN, castling, captures and check use the library's tags.
@@ -166,13 +177,13 @@ func (g *Game) pushMove(move *notchess.Move) error {
 	g.uciHistory = append(g.uciHistory, notchess.UCINotation{}.Encode(before, legal))
 	g.sanHistory = append(g.sanHistory, encodeSAN(before, g.position, legal))
 	g.lastCheck = legal.HasTag(notchess.Check)
-	g.autoClaimDraws()
+	g.autoClaimDraws(claimDraws)
 	return nil
 }
 
 // Count each position once, including the initial position. Natural terminal
 // outcomes take precedence over claimed draws, as in the rules library.
-func (g *Game) autoClaimDraws() {
+func (g *Game) autoClaimDraws(claimDraws bool) {
 	key := positionKey(g.position)
 	g.repetitions[key]++
 	switch g.position.Status() {
@@ -192,6 +203,9 @@ func (g *Game) autoClaimDraws() {
 		return
 	}
 
+	if !claimDraws {
+		return
+	}
 	reason := ReasonInProgress
 	if g.repetitions[key] >= 3 {
 		reason = ReasonThreefold
