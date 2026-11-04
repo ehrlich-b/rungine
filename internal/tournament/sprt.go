@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"math"
 	"sync"
-
-	"rungine/internal/chess"
 )
 
 // SPRTConfig parameterises the Sequential Probability Ratio Test as
@@ -18,6 +16,8 @@ type SPRTConfig struct {
 	Elo1  float64
 	Alpha float64
 	Beta  float64
+	// PairMode selects pentanomial GSPRT over completed opening pairs.
+	PairMode bool
 }
 
 // SPRTDecision is the test outcome at a given sample size.
@@ -47,10 +47,13 @@ func (d SPRTDecision) String() string {
 
 // SPRTResult captures the test state after observing W/D/L.
 type SPRTResult struct {
-	LLR        float64
-	LowerBound float64
-	UpperBound float64
-	Decision   SPRTDecision
+	LLR                        float64
+	LowerBound                 float64
+	UpperBound                 float64
+	Decision                   SPRTDecision
+	Games, Wins, Draws, Losses int
+	Pairs                      int
+	Pentanomial                PentanomialCounts
 }
 
 // Bounds returns the LLR bounds derived from Alpha/Beta.
@@ -66,7 +69,7 @@ func (c SPRTConfig) Bounds() (lower, upper float64) {
 // estimated from observed games and held constant across the two
 // hypotheses, so only wins and losses contribute to LLR.
 func (c SPRTConfig) Evaluate(wins, draws, losses int) SPRTResult {
-	res := SPRTResult{}
+	res := SPRTResult{Games: wins + draws + losses, Wins: wins, Draws: draws, Losses: losses}
 	res.LowerBound, res.UpperBound = c.Bounds()
 
 	n := wins + draws + losses
@@ -121,62 +124,70 @@ func NewSPRTStopper(c SPRTConfig, candidateName string, onDecision func(SPRTResu
 // SPRTResult — useful for live LLR display in tournament UIs. Both
 // callbacks are invoked from worker goroutines and must be safe for
 // concurrent use. Calls happen in chronological game-completion order
-// thanks to internal locking, so the LLR is monotonically updated.
+// thanks to internal locking. LLR itself need not be monotonic.
 func NewSPRTStopperWithProgress(c SPRTConfig, candidateName string, onProgress, onDecision func(SPRTResult)) func(GameOutcome) bool {
-	var (
-		mu      sync.Mutex
-		w, d, l int
-		decided bool
-	)
+	var mu sync.Mutex
+	var w, d, l int
+	var decision SPRTDecision
+	var counts PentanomialCounts
+	pending := make(map[int]GameOutcome)
+	seen := make(map[int]bool)
 	return func(o GameOutcome) bool {
-		if o.Err != nil || o.Result == nil {
+		points, valid := halfPoints(o, candidateName)
+		if !valid {
 			return false
 		}
-		var candidateIsWhite bool
-		switch candidateName {
-		case o.Pairing.White.Name:
-			candidateIsWhite = true
-		case o.Pairing.Black.Name:
-			candidateIsWhite = false
-		default:
-			return false
-		}
-
 		mu.Lock()
 		defer mu.Unlock()
-		if decided {
-			return true
+		number := o.Pairing.GameNumber
+		if number > 0 && seen[number] {
+			return decision != SPRTContinue
 		}
-		switch o.Result.Outcome {
-		case chess.WhiteWins:
-			if candidateIsWhite {
-				w++
-			} else {
-				l++
-			}
-		case chess.BlackWins:
-			if candidateIsWhite {
-				l++
-			} else {
-				w++
-			}
-		case chess.Drawn:
+		if number > 0 {
+			seen[number] = true
+		}
+		switch points {
+		case 0:
+			l++
+		case 1:
 			d++
-		default:
-			return false
+		case 2:
+			w++
+		}
+		if c.PairMode && number > 0 {
+			key := (number - 1) / 2
+			if other, ok := pending[key]; ok {
+				pair := []GameOutcome{other, o}
+				if other.Pairing.GameNumber > number {
+					pair[0], pair[1] = o, other
+				}
+				completed := MatchPentanomial(pair, candidateName)
+				for i, n := range completed {
+					counts[i] += n
+				}
+				delete(pending, key)
+			} else {
+				pending[key] = o
+			}
 		}
 		res := c.Evaluate(w, d, l)
+		if c.PairMode {
+			res = c.EvaluatePentanomial(counts)
+		}
+		res.Games, res.Wins, res.Draws, res.Losses = w+d+l, w, d, l
+		firstDecision := decision == SPRTContinue && res.Decision != SPRTContinue
+		if firstDecision {
+			decision = res.Decision
+		}
+		// In-flight games still update counts, but the first boundary crossing is final.
+		res.Decision = decision
 		if onProgress != nil {
 			onProgress(res)
 		}
-		if res.Decision != SPRTContinue {
-			decided = true
-			if onDecision != nil {
-				onDecision(res)
-			}
-			return true
+		if firstDecision && onDecision != nil {
+			onDecision(res)
 		}
-		return false
+		return decision != SPRTContinue
 	}
 }
 
@@ -187,34 +198,23 @@ func NewSPRTStopperWithProgress(c SPRTConfig, candidateName string, onProgress, 
 func (c SPRTConfig) EvaluateOutcomes(outcomes []GameOutcome, candidateName string) SPRTResult {
 	var w, d, l int
 	for _, o := range outcomes {
-		if o.Err != nil || o.Result == nil {
+		points, valid := halfPoints(o, candidateName)
+		if !valid {
 			continue
 		}
-		var candidateIsWhite bool
-		switch candidateName {
-		case o.Pairing.White.Name:
-			candidateIsWhite = true
-		case o.Pairing.Black.Name:
-			candidateIsWhite = false
-		default:
-			continue
-		}
-		switch o.Result.Outcome {
-		case chess.WhiteWins:
-			if candidateIsWhite {
-				w++
-			} else {
-				l++
-			}
-		case chess.BlackWins:
-			if candidateIsWhite {
-				l++
-			} else {
-				w++
-			}
-		case chess.Drawn:
+		switch points {
+		case 0:
+			l++
+		case 1:
 			d++
+		case 2:
+			w++
 		}
 	}
-	return c.Evaluate(w, d, l)
+	r := c.Evaluate(w, d, l)
+	if c.PairMode {
+		r = c.EvaluatePentanomial(MatchPentanomial(outcomes, candidateName))
+		r.Games, r.Wins, r.Draws, r.Losses = w+d+l, w, d, l
+	}
+	return r
 }

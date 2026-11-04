@@ -100,3 +100,32 @@ The normal Go suite builds a scripted peer from
 `internal/uci/testdata/compliance-engine.go` and tests missing uciok, illegal
 bestmove, malformed info, ignored stop, crashes, hangs, and other protocol faults
 without requiring an installed chess engine.
+### Paired tournament statistics and progress
+
+A two-engine match uses paired openings by default. Its final report includes
+pentanomial counts for pair scores 0, 0.5, 1, 1.5 and 2, logistic Elo,
+normalized Elo (nElo), 95% normal confidence intervals, and likelihood of
+superiority (LOS). Pairs with errors or an unfinished game are excluded from
+paired statistics. Zero pair variance makes nElo and its interval undefined;
+LOS then uses its limiting value. Normal intervals can be unreliable for small
+samples or a degenerate empirical distribution.
+
+With pair mode enabled, `--sprt elo0,elo1,alpha,beta` uses a pentanomial
+constrained multinomial GSPRT. Hypotheses remain in **logistic Elo** units.
+Without pair mode it retains the existing trinomial SPRT. The independent
+reference in `scripts/sprt_reference.py` documents the Fishtest mathematics.
+
+`--progress-json FILE` writes match progress as NDJSON, at most four updates per
+second plus one terminal event. Each event has `games`, `wins`, `draws`,
+`losses`, `pairs`, `pentanomial`, `llr`, `lower_bound`, `upper_bound`, `decision`
+and `terminal`. It works with or without `--sprt`; without SPRT, LLR is zero.
+Only the final event has `terminal: true`; its decision is `accept H0`,
+`accept H1`, `completed`, or `cancelled`. Boundary decisions are retained while
+in-flight games finish, and final counts include those games. Failed games are
+excluded. Cancellation flushes a terminal event when shutdown is graceful.
+
+To independently compare 24 numerical vectors and tally a real 40-game match,
+run `python3 scripts/check_sprt.py --engine /path/to/ngn --output /path/to/results`
+from the repository root. It writes the producing commands, PGN, progress stream,
+Go results, and `sprt-check.json` under the output directory. A zero-variance
+self-match still verifies W/D/L and pair counts; it does not estimate strength.

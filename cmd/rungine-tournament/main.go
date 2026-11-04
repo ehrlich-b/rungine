@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -114,18 +115,39 @@ func run() error {
 		},
 	}
 
-	if *sprtFlag != "" {
+	var progress *progressWriter
+	sprtCfg := tournament.SPRTConfig{Alpha: .05, Beta: .05, PairMode: *pairMode}
+	if *sprtFlag != "" || *progressJSON != "" {
 		if *format != "match" {
-			return errors.New("--sprt requires --format=match")
+			return errors.New("--sprt and --progress-json require --format=match")
 		}
-		sprtCfg, err := parseSPRT(*sprtFlag)
-		if err != nil {
-			return err
+		if *sprtFlag != "" {
+			sprtCfg, err = parseSPRT(*sprtFlag)
+			if err != nil {
+				return err
+			}
+			if err = validateSPRT(sprtCfg); err != nil {
+				return err
+			}
+			sprtCfg.PairMode = *pairMode
 		}
-		cfg.ShouldStop = tournament.NewSPRTStopper(sprtCfg, specs[0].Name, func(r tournament.SPRTResult) {
-			fmt.Fprintf(os.Stderr, "SPRT: %s (LLR=%.3f, bounds [%.3f, %.3f])\n",
-				r.Decision, r.LLR, r.LowerBound, r.UpperBound)
-		})
+		if *progressJSON != "" {
+			f, err := os.Create(*progressJSON)
+			if err != nil {
+				return fmt.Errorf("open progress: %w", err)
+			}
+			defer f.Close()
+			progress = newProgressWriter(f)
+		}
+		cfg.ShouldStop = tournament.NewSPRTStopperWithProgress(sprtCfg, specs[0].Name,
+			func(r tournament.SPRTResult) {
+				if progress != nil {
+					progress.observe(r)
+				}
+			},
+			func(r tournament.SPRTResult) {
+				fmt.Fprintf(os.Stderr, "SPRT: %s (LLR=%.3f, bounds [%.3f, %.3f])\n", r.Decision, r.LLR, r.LowerBound, r.UpperBound)
+			})
 	}
 
 	sch, err := tournament.NewScheduler(cfg)
@@ -189,6 +211,23 @@ func run() error {
 
 	default:
 		return fmt.Errorf("unknown format: %s", *format)
+	}
+
+	if progress != nil {
+		if err := progress.finish(sprtCfg.EvaluateOutcomes(outcomes, specs[0].Name), ctx.Err() != nil); err != nil {
+			return fmt.Errorf("write progress: %w", err)
+		}
+	}
+	if *format == "match" && *pairMode {
+		counts := tournament.MatchPentanomial(outcomes, specs[0].Name)
+		stats := counts.Statistics(.95)
+		fmt.Printf("Pairs: %d %v; Elo %+.3f CI95%% [%+.3f, %+.3f]; ", stats.Pairs, counts, stats.Elo, stats.EloLower, stats.EloUpper)
+		if math.IsNaN(stats.NElo) {
+			fmt.Print("nElo and CI95% undefined (zero pair variance); ")
+		} else {
+			fmt.Printf("nElo %+.3f CI95%% [%+.3f, %+.3f]; ", stats.NElo, stats.NEloLower, stats.NEloUpper)
+		}
+		fmt.Printf("LOS %.6f\n", stats.LOS)
 	}
 
 	if *outputPGN != "" {

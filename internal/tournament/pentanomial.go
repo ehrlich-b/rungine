@@ -2,6 +2,7 @@ package tournament
 
 import (
 	"math"
+	"slices"
 
 	"rungine/internal/chess"
 )
@@ -16,7 +17,7 @@ func MatchPentanomial(outcomes []GameOutcome, candidate string) PentanomialCount
 	var counts PentanomialCounts
 	for i := 0; i+1 < len(outcomes); i += 2 {
 		a, b := outcomes[i], outcomes[i+1]
-		if a.Pairing.White.Name != b.Pairing.Black.Name || a.Pairing.Black.Name != b.Pairing.White.Name || a.Pairing.GameNumber+1 != b.Pairing.GameNumber {
+		if a.Pairing.White.Name != b.Pairing.Black.Name || a.Pairing.Black.Name != b.Pairing.White.Name || a.Pairing.GameNumber+1 != b.Pairing.GameNumber || a.Pairing.StartFEN != b.Pairing.StartFEN || !slices.Equal(a.Pairing.StartMoves, b.Pairing.StartMoves) {
 			continue
 		}
 		x, ok1 := halfPoints(a, candidate)
