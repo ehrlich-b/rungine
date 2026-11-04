@@ -114,8 +114,9 @@ type AnalysisInfo struct {
 
 // BestMove represents the engine's chosen move.
 type BestMove struct {
-	Move   string
-	Ponder string
+	Move       string
+	Ponder     string
+	ReceivedAt time.Time // local receipt of the engine's bestmove line
 }
 
 // EngineIdentity holds engine identification info.

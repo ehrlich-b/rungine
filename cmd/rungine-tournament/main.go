@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"rungine/internal/live"
 	"rungine/internal/tournament"
 )
 
@@ -46,6 +47,7 @@ func run() error {
 	openingsFile := flag.String("openings", "", "PGN file with openings (optional)")
 	samplePly := flag.Int("sample-ply", 8, "plies to take per opening")
 	pairMode := flag.Bool("pair-mode", true, "play each opening twice with colors flipped")
+	liveDir := flag.String("live-dir", "", "publish live JSON snapshots to a new empty directory (no server)")
 	outputPGN := flag.String("output", "", "write all games as concatenated PGN to this file")
 	sprtFlag := flag.String("sprt", "", "match-only: elo0,elo1,alpha,beta — early-stop by SPRT")
 	event := flag.String("event", "Rungine Match", "PGN [Event] tag")
@@ -150,6 +152,17 @@ func run() error {
 			})
 	}
 
+	var feed *live.Feed
+	if *liveDir != "" {
+		feed, err = live.New(*liveDir, cfg)
+		if err != nil {
+			return fmt.Errorf("live feed: %w", err)
+		}
+		cfg.OnGameStart = feed.Start
+		cfg.OnGameMove = feed.Move
+		complete := cfg.OnGameComplete
+		cfg.OnGameComplete = func(o tournament.GameOutcome) { feed.Complete(o); complete(o) }
+	}
 	sch, err := tournament.NewScheduler(cfg)
 	if err != nil {
 		return err
@@ -245,6 +258,11 @@ func run() error {
 		fmt.Fprintf(os.Stderr, "wrote %d games to %s\n", len(outcomes), *outputPGN)
 	}
 
+	if feed != nil {
+		if err := feed.Err(); err != nil {
+			return fmt.Errorf("live feed: %w", err)
+		}
+	}
 	standings := tournament.BuildStandings(outcomes)
 	fmt.Println()
 	fmt.Println("Standings:")

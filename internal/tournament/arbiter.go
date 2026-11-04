@@ -121,6 +121,7 @@ type MoveRecord struct {
 	Elapsed    time.Duration // wall clock used to choose this move
 	ClockAfter time.Duration // remaining clock after the move (0 in fixed mode)
 	Check      bool          // resulting position has the side-to-move in check
+	BestMoveAt time.Time     // receipt of bestmove, before validation and publication
 }
 
 // Result records the outcome of a single arbitrated game.
@@ -323,6 +324,7 @@ func (a *Arbiter) Run(ctx context.Context) (*Result, error) {
 		}
 
 		rec := a.recordMove(side, bm.Move, info, hasInfo, elapsed)
+		rec.BestMoveAt = bm.ReceivedAt
 		result.Moves = append(result.Moves, rec)
 		if a.cfg.OnMove != nil {
 			a.cfg.OnMove(rec, a.game.FEN())
@@ -677,6 +679,13 @@ func (a *Arbiter) adjudicateDraw(result *Result, reason chess.Reason, cause erro
 // [%eval ...] and [%clk ...] annotations per ply. Eval is normalized to
 // white's POV.
 func (a *Arbiter) AnnotatedPGN(result *Result) string {
+	return RenderPGN(a.cfg, result)
+}
+
+// RenderPGN formats an immutable game snapshot without accessing a live arbiter.
+func RenderPGN(cfg Config, result *Result) string {
+	startMoveNum, startSide := parseFENMoveNumber(cfg.StartFEN)
+	a := &Arbiter{cfg: cfg, startMoveNum: startMoveNum, startSide: startSide}
 	var sb strings.Builder
 
 	tag := func(name, value string) {

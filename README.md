@@ -143,3 +143,6 @@ python3 scripts/replay_sprt.py --packet /path/to/extracted-packet \
 
 This verifies every retained file, repeats the independent comparison and PGN
 tally, then regenerates Go vectors and runs a fresh bounded 40-game match.
+
+Native tournaments can publish live games as plain static files with `--live-dir`.
+See [Live matches](web/live/README.md) for the feed format and browser page.

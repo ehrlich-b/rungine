@@ -333,6 +333,7 @@ func (e *Engine) handleLine(line ParsedLine) {
 		}
 	case "bestmove":
 		bm := line.Data.(BestMove)
+		bm.ReceivedAt = time.Now()
 		// Set state to Ready before publishing the move so consumers
 		// that immediately call Go() after receiving see the correct state.
 		e.setState(EngineStateReady)
