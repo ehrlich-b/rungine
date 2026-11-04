@@ -1,0 +1,19 @@
+import { test, expect } from '@playwright/test';
+
+test('browser routes provide viewer, engine and tournaments', async ({ page }) => {
+  await page.goto('/#/match');
+  await expect(page.getByRole('heading', { name: 'Viewer' })).toBeVisible();
+  await page.getByLabel('PGN').fill('[Event "Example"]\n\n1. e4 e5 2. Nf3 *');
+  await page.getByRole('button', { name: 'Load game' }).click();
+  await expect(page.getByText('Move 0 / 3')).toBeVisible();
+  await page.getByRole('button', { name: 'Next' }).click();
+  await expect(page.getByText('Move 1 / 3')).toBeVisible();
+  await page.getByRole('button', { name: 'Engine', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Engine', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Find best move' }).click();
+  await expect(page.getByText('Best move:')).toBeVisible({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Tournaments', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Tournaments' })).toBeVisible();
+  await page.goto('/#/engines');
+  await expect(page.getByRole('heading', { name: 'Engine', exact: true })).toBeVisible();
+});

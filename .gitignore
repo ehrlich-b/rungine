@@ -1,6 +1,7 @@
 build/bin
 node_modules
-frontend/dist
+frontend/dist/*
+!frontend/dist/index.html
 frontend/playwright-report
 frontend/test-results
 frontend/package.json.md5

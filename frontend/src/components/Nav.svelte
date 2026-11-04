@@ -1,6 +1,8 @@
 <script lang="ts">
   import { route, navigate, type Route } from '../lib/router';
 
+  let { browser = false }: { browser?: boolean } = $props();
+
   const items: { id: Route; label: string }[] = [
     { id: 'match', label: 'Play' },
     { id: 'analyze', label: 'Analyze' },
@@ -13,7 +15,7 @@
 <nav>
   <div class="brand">Rungine</div>
   <div class="links">
-    {#each items as item (item.id)}
+    {#each (browser ? [{ id: 'match' as Route, label: 'Viewer' }, { id: 'engines' as Route, label: 'Engine' }, { id: 'tournaments' as Route, label: 'Tournaments' }] : items) as item (item.id)}
       <button
         class="link"
         class:active={$route === item.id}

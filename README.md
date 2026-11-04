@@ -18,16 +18,27 @@ See [V1.md](V1.md) for the current direction and verification gates. The older [
 Requires Go, Node.js, and the Wails v2 CLI.
 
 ```sh
-wails dev
+make dev
 ```
 
 Build the native app:
 
 ```sh
-wails build
+make build
 ```
 
+The Makefile selects Go 1.25.8 for Wails binding generation; override
+`WAILS_GO_TOOLCHAIN` if using a compatible toolchain. Native builds also require
+the platform dependencies documented by Wails.
+
 On macOS the build is at `build/bin/rungine.app`.
+
+A fresh checkout includes a placeholder frontend so Go checks work before the
+frontend is built. If the app shows “frontend not built; run make build”, run
+`make build` to build the frontend and native app. The build writes generated assets under `frontend/dist/build`, which is ignored
+by Git; the app uses those assets when present and otherwise serves the placeholder.
+The tracked placeholder remains unchanged after a build, so it cannot accidentally
+be committed with references to ignored assets.
 
 ## Verification
 

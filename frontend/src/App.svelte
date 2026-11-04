@@ -1,6 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import Match from './views/Match.svelte';
+  import BrowserTournament from './views/BrowserTournament.svelte';
+  import BrowserViewer from './views/BrowserViewer.svelte';
+  import BrowserEngine from './views/BrowserEngine.svelte';
+  const browser = !(window as any).go?.main?.App;
   import Nav from './components/Nav.svelte';
   import StatusBar from './components/StatusBar.svelte';
   import Tournaments from './views/Tournaments.svelte';
@@ -19,9 +23,20 @@
 </script>
 
 <div class="shell">
-  <Nav />
+  <Nav {browser} />
   <main bind:this={mainElement}>
-    {#if $route === 'match'}
+    {#if browser}
+      <div hidden={$route !== 'tournaments'}><BrowserTournament /></div>
+    {/if}
+    {#if browser && $route === 'tournaments'}
+      <!-- The tournament remains mounted while navigating. -->
+    {:else if browser && $route === 'analyze'}
+      <Analyze />
+    {:else if browser && $route === 'engines'}
+      <BrowserEngine />
+    {:else if browser}
+      <BrowserViewer />
+    {:else if $route === 'match'}
       <Match />
     {:else if $route === 'engines'}
       <Engines />
@@ -33,7 +48,7 @@
       <Tournaments />
     {/if}
   </main>
-  <StatusBar />
+  {#if !browser}<StatusBar />{/if}
 </div>
 
 <style>
@@ -42,6 +57,8 @@
     grid-template-rows: auto minmax(0, 1fr) auto;
     height: 100%;
   }
+
+  .shell:has(> main:first-child) { grid-template-rows: minmax(0, 1fr); }
 
   main {
     min-width: 0;
