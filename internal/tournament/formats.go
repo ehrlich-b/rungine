@@ -11,6 +11,8 @@ import (
 // means the standard starting position; StartMoves are applied on top.
 type Opening struct {
 	Name       string
+	ECO        string
+	Variation  string
 	StartFEN   string
 	StartMoves []string
 }
@@ -80,6 +82,9 @@ func BuildMatch(spec MatchSpec) []Pairing {
 			Black:               b,
 			StartFEN:            opening.StartFEN,
 			StartMoves:          opening.StartMoves,
+			OpeningName:         opening.Name,
+			ECO:                 opening.ECO,
+			Variation:           opening.Variation,
 		})
 	}
 	return pairings
@@ -127,22 +132,31 @@ func BuildRoundRobin(spec RoundRobinSpec) []Pairing {
 	for c := range cycles {
 		for i := range n {
 			for j := range n {
-				if i == j {
+				if i == j || (spec.PairMode && j < i) {
 					continue
 				}
-				opening := pickOpening(spec.Openings, gameIdx, spec.PairMode)
-				pairings = append(pairings, Pairing{
-					GameNumber: spec.StartGameNumber + gameIdx,
-					Round:      strconv.Itoa(c + 1),
-					White:      spec.Engines[i],
-					Black:      spec.Engines[j],
-					StartFEN:   opening.StartFEN,
-					StartMoves: opening.StartMoves,
-				})
-				gameIdx++
+				count := 1
+				if spec.PairMode {
+					count = 2
+				}
+				for leg := range count {
+					white, black := spec.Engines[i], spec.Engines[j]
+					if leg == 1 {
+						white, black = black, white
+					}
+					opening := pickOpening(spec.Openings, gameIdx, spec.PairMode)
+					pairings = append(pairings, Pairing{
+						GameNumber: spec.StartGameNumber + gameIdx, Round: strconv.Itoa(c + 1),
+						White: white, Black: black, OpeningName: opening.Name,
+						ECO: opening.ECO, Variation: opening.Variation,
+						StartFEN: opening.StartFEN, StartMoves: opening.StartMoves,
+					})
+					gameIdx++
+				}
 			}
 		}
 	}
+
 	return pairings
 }
 
@@ -305,15 +319,25 @@ func BuildSwissRound(spec SwissSpec) []Pairing {
 			white, black = opponent, p
 		}
 
-		opening := pickOpening(spec.Openings, gameIdx, spec.PairMode)
+		opening := pickOpening(spec.Openings, spec.StartGameNumber-1+gameIdx, spec.PairMode)
 		pairings = append(pairings, Pairing{
-			GameNumber: spec.StartGameNumber + gameIdx,
-			Round:      strconv.Itoa(spec.Round),
-			White:      white.spec,
-			Black:      black.spec,
-			StartFEN:   opening.StartFEN,
-			StartMoves: opening.StartMoves,
+			GameNumber:  spec.StartGameNumber + gameIdx,
+			Round:       strconv.Itoa(spec.Round),
+			White:       white.spec,
+			Black:       black.spec,
+			OpeningName: opening.Name,
+			ECO:         opening.ECO,
+			Variation:   opening.Variation,
+			StartFEN:    opening.StartFEN,
+			StartMoves:  opening.StartMoves,
 		})
+		if spec.PairMode {
+			reverse := pairings[len(pairings)-1]
+			reverse.GameNumber++
+			reverse.White, reverse.Black = reverse.Black, reverse.White
+			pairings = append(pairings, reverse)
+			gameIdx++
+		}
 		gameIdx++
 	}
 	return pairings
@@ -340,12 +364,15 @@ func BuildGauntlet(spec GauntletSpec) []Pairing {
 			}
 			opening := pickOpening(spec.Openings, gameIdx, spec.PairMode)
 			pairings = append(pairings, Pairing{
-				GameNumber: spec.StartGameNumber + gameIdx,
-				Round:      strconv.Itoa(gameIdx + 1),
-				White:      w,
-				Black:      b,
-				StartFEN:   opening.StartFEN,
-				StartMoves: opening.StartMoves,
+				GameNumber:  spec.StartGameNumber + gameIdx,
+				Round:       strconv.Itoa(gameIdx + 1),
+				White:       w,
+				Black:       b,
+				OpeningName: opening.Name,
+				ECO:         opening.ECO,
+				Variation:   opening.Variation,
+				StartFEN:    opening.StartFEN,
+				StartMoves:  opening.StartMoves,
 			})
 			gameIdx++
 		}

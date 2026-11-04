@@ -38,9 +38,10 @@ var (
 
 // Game represents a parsed PGN game.
 type Game struct {
-	Tags   map[string]string // Tag pairs
-	Moves  *MoveNode         // Root of move tree (contains first move as Next)
-	Result string            // Game result
+	Tags     map[string]string // Tag pairs
+	TagLines map[string]int    // Source lines for diagnostics
+	Moves    *MoveNode         // Root of move tree (contains first move as Next)
+	Result   string            // Game result
 }
 
 // MoveNode represents a node in the move tree.
@@ -52,6 +53,7 @@ type MoveNode struct {
 	Next       *MoveNode   // Main line continuation
 	Parent     *MoveNode   // For navigation back
 	Ply        int         // Half-move number (0 = before first move)
+	Line       int         // Source line (0 for generated moves)
 
 	// Embedded annotations parsed from the comment.
 	EvalCp   *int   // Centipawn evaluation, white's POV (nil if absent or mate)
@@ -170,14 +172,26 @@ func (t *Tokenizer) scanTag() (Token, error) {
 
 	var sb strings.Builder
 	sb.WriteByte('[')
+	quoted, escaped := false, false
 
 	for {
 		r, err := t.read()
 		if err != nil {
-			return Token{}, fmt.Errorf("%w: unclosed tag", ErrInvalidPGN)
+			return Token{}, fmt.Errorf("%w: line %d: unclosed tag", ErrInvalidPGN, line)
 		}
 		sb.WriteRune(r)
-		if r == ']' {
+		if escaped {
+			escaped = false
+			continue
+		}
+		if r == '\\' && quoted {
+			escaped = true
+			continue
+		}
+		if r == '"' {
+			quoted = !quoted
+		}
+		if r == ']' && !quoted {
 			break
 		}
 	}
@@ -195,7 +209,7 @@ func (t *Tokenizer) scanBraceComment() (Token, error) {
 	for depth > 0 {
 		r, err := t.read()
 		if err != nil {
-			return Token{}, fmt.Errorf("%w: unclosed comment", ErrInvalidPGN)
+			return Token{}, fmt.Errorf("%w: line %d: unclosed comment", ErrInvalidPGN, line)
 		}
 		if r == '{' {
 			depth++
@@ -362,7 +376,8 @@ func NewParser(r io.Reader) *Parser {
 // ParseGame parses a single game.
 func (p *Parser) ParseGame() (*Game, error) {
 	game := &Game{
-		Tags: make(map[string]string),
+		Tags:     make(map[string]string),
+		TagLines: make(map[string]int),
 	}
 
 	// Parse tag section
@@ -377,6 +392,7 @@ func (p *Parser) ParseGame() (*Game, error) {
 		p.tokenizer.Next()
 		name, value := parseTag(tok.Value)
 		game.Tags[name] = value
+		game.TagLines[name] = tok.Line
 	}
 
 	// Parse movetext
@@ -418,6 +434,7 @@ func (p *Parser) ParseGame() (*Game, error) {
 		case TokenMove:
 			node := &MoveNode{
 				Move:   tok.Value,
+				Line:   tok.Line,
 				Parent: current,
 				Ply:    current.Ply + 1,
 			}
@@ -462,7 +479,7 @@ func (p *Parser) ParseGame() (*Game, error) {
 
 		case TokenVariationEnd:
 			if len(variationStack) == 0 {
-				return nil, ErrUnmatchedParen
+				return nil, fmt.Errorf("%w: line %d", ErrUnmatchedParen, tok.Line)
 			}
 			// Pop from stack - return to saved position
 			current = variationStack[len(variationStack)-1]
@@ -493,7 +510,12 @@ func parseTag(s string) (string, string) {
 	}
 
 	name := parts[0]
-	value := strings.Trim(parts[1], "\"")
+	value := strings.TrimSpace(parts[1])
+	if decoded, err := strconv.Unquote(value); err == nil {
+		value = decoded
+	} else {
+		value = strings.Trim(value, "\"")
+	}
 	return name, value
 }
 

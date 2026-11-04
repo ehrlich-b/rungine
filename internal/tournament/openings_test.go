@@ -129,3 +129,46 @@ func TestLoadOpeningsFromPGNUsableInBuildMatch(t *testing.T) {
 		t.Errorf("pair-mode games 1 and 3 should have different openings")
 	}
 }
+
+func TestBookIllegalLines(t *testing.T) {
+	for _, tc := range []struct {
+		name, text string
+		plies      int
+		line       string
+	}{
+		{"illegal PGN", "[Event \"Bad\"]\n\n1. e4 e5\n2. Bh6 *", 2, "line 4"},
+		{"short illegal PGN", "\n1. e5 *", 8, "line 2"},
+		{"invalid FEN", "[Event \"Bad\"]\n[FEN \"broken\"]\n\n1. e4 *", 1, "line 2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := LoadOpeningsFromPGN(strings.NewReader(tc.text), tc.plies)
+			if err == nil || !strings.Contains(err.Error(), tc.line) {
+				t.Fatalf("got %v; want %s", err, tc.line)
+			}
+		})
+	}
+	_, err := LoadOpeningsFromEPD(strings.NewReader("# comment\n\nbroken position\n"))
+	if err == nil || !strings.Contains(err.Error(), "line 3") {
+		t.Fatalf("EPD error: %v", err)
+	}
+}
+
+func TestEPDBookCountersAndQuotedID(t *testing.T) {
+	book, err := LoadOpeningsFromEPD(strings.NewReader("# book\n\nrnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - hmvc 7; fmvn 12; id \"Black; start\"; bm e5;\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(book) != 1 || book[0].Name != "Black; start" || !strings.HasSuffix(book[0].StartFEN, "7 12") {
+		t.Fatalf("bad EPD: %+v", book)
+	}
+}
+
+func TestPGNBookCustomFENAndMissingResult(t *testing.T) {
+	book, err := LoadOpeningsFromPGN(strings.NewReader("[FEN \"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 0 5\"]\n[Opening \"Custom\"]\n[ECO \"A00\"]\n1... e5\n[Opening \"Next\"]\n1. d4 *"), 1)
+	if err != nil || len(book) != 2 {
+		t.Fatalf("book: %+v %v", book, err)
+	}
+	if book[0].StartMoves[0] != "e7e5" || book[0].ECO != "A00" || book[1].Name != "Next" {
+		t.Fatalf("lost metadata: %+v", book)
+	}
+}

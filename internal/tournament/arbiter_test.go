@@ -706,12 +706,13 @@ func TestArbiterAnnotatedPGN(t *testing.T) {
 		`[White "Stockfish-W"]`,
 		`[Black "Stockfish-B"]`,
 		`[Result "1/2-1/2"]`,
-		`[TimeControl "depth/10"]`,
+		`[TimeControl "-"]`,
+		`[SearchLimit "depth/10"]`,
 		`[Termination "adjudication"]`,
-		`1. e4 {[%eval +0.42]}`,
-		`e5 {[%eval +0.15]}`, // sign-flipped to white POV
-		`2. Nf3 {[%eval +0.35]}`,
-		`Nf6 {[%eval #5]}`,
+		`1. e4 {[%eval +0.42]`,
+		`e5 {[%eval +0.15]`, // sign-flipped to white POV
+		`2. Nf3 {[%eval +0.35]`,
+		`Nf6 {[%eval #5]`,
 		`1/2-1/2`,
 	}
 	for _, want := range mustContain {

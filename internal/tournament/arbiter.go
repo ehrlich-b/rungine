@@ -56,8 +56,13 @@ type Config struct {
 	White Engine
 	Black Engine
 
-	WhiteName string
-	BlackName string
+	WhiteName     string
+	BlackName     string
+	WhiteIdentity string
+	BlackIdentity string
+	OpeningName   string
+	ECO           string
+	Variation     string
 
 	// StartFEN is the starting position. Empty string means startpos.
 	StartFEN string
@@ -774,6 +779,7 @@ func (a *Arbiter) renderPGN(result *Result) string {
 		if value == "" {
 			value = "?"
 		}
+		value = strings.NewReplacer("\\", "\\\\", "\"", "\\\"", "\n", " ", "\r", " ").Replace(value)
 		fmt.Fprintf(&sb, "[%s \"%s\"]\n", name, value)
 	}
 
@@ -790,6 +796,21 @@ func (a *Arbiter) renderPGN(result *Result) string {
 	}
 	tag("White", a.cfg.WhiteName)
 	tag("Black", a.cfg.BlackName)
+	if a.cfg.WhiteIdentity != "" {
+		tag("WhiteEngine", a.cfg.WhiteIdentity)
+	}
+	if a.cfg.BlackIdentity != "" {
+		tag("BlackEngine", a.cfg.BlackIdentity)
+	}
+	if a.cfg.OpeningName != "" {
+		tag("Opening", a.cfg.OpeningName)
+	}
+	if a.cfg.ECO != "" {
+		tag("ECO", a.cfg.ECO)
+	}
+	if a.cfg.Variation != "" {
+		tag("Variation", a.cfg.Variation)
+	}
 
 	resultStr := string(result.Outcome)
 	if resultStr == "" || resultStr == string(chess.Ongoing) {
@@ -803,6 +824,9 @@ func (a *Arbiter) renderPGN(result *Result) string {
 	}
 	if tcStr := formatTimeControlPGN(a.cfg.TimeControl); tcStr != "" {
 		tag("TimeControl", tcStr)
+	}
+	if a.cfg.TimeControl.fixed() {
+		tag("SearchLimit", formatSearchLimit(a.cfg.TimeControl))
 	}
 	if result.Reason != "" && result.Reason != chess.ReasonInProgress {
 		tag("Termination", string(result.Reason))
@@ -819,7 +843,7 @@ func (a *Arbiter) renderPGN(result *Result) string {
 			fmt.Fprintf(&sb, "%d... ", moveNum)
 		}
 		sb.WriteString(rec.SAN)
-		if anno := formatAnnotation(rec); anno != "" {
+		if anno := formatAnnotation(rec); i >= len(a.cfg.StartMoves) && anno != "" {
 			fmt.Fprintf(&sb, " {%s}", anno)
 		}
 		if rec.Side == chess.Black {
@@ -845,7 +869,19 @@ func formatAnnotation(rec MoveRecord) string {
 		parts = append(parts, "[%eval "+eval+"]")
 	}
 	if rec.ClockAfter > 0 {
-		parts = append(parts, "[%clk "+formatClock(rec.ClockAfter)+"]")
+		parts = append(parts, "[%clk "+formatExactClock(rec.ClockAfter)+"]")
+	}
+	parts = append(parts, "[%emt "+formatExactClock(rec.Elapsed)+"]")
+	if rec.HasInfo {
+		if rec.Info.Depth > 0 {
+			parts = append(parts, fmt.Sprintf("[%%depth %d]", rec.Info.Depth))
+		}
+		if rec.Info.Nodes > 0 {
+			parts = append(parts, fmt.Sprintf("[%%nodes %d]", rec.Info.Nodes))
+		}
+		if rec.Info.NPS > 0 {
+			parts = append(parts, fmt.Sprintf("[%%nps %d]", rec.Info.NPS))
+		}
 	}
 	return strings.Join(parts, " ")
 }
@@ -888,13 +924,8 @@ func formatClock(d time.Duration) string {
 // formatTimeControlPGN renders the active time control in PGN's
 // "TimeControl" tag form. Empty string means no tag should be written.
 func formatTimeControlPGN(tc TimeControl) string {
-	switch {
-	case tc.FixedMovetime > 0:
-		return fmt.Sprintf("movetime/%dms", tc.FixedMovetime.Milliseconds())
-	case tc.FixedNodes > 0:
-		return fmt.Sprintf("nodes/%d", tc.FixedNodes)
-	case tc.FixedDepth > 0:
-		return fmt.Sprintf("depth/%d", tc.FixedDepth)
+	if tc.fixed() {
+		return "-"
 	}
 	if tc.Initial == 0 {
 		return ""
@@ -917,4 +948,25 @@ func formatSeconds(d time.Duration) string {
 		return strconv.Itoa(int(d / time.Second))
 	}
 	return strconv.FormatFloat(d.Seconds(), 'f', -1, 64)
+}
+
+// Preserve sub-millisecond precision so serialized clocks and elapsed times
+// retain the arbiter's exact clock arithmetic. Readers may round for display.
+func formatExactClock(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	base := formatClock(d)
+	return base[:len(base)-3] + fmt.Sprintf("%09d", d%time.Second)
+}
+
+func formatSearchLimit(tc TimeControl) string {
+	switch {
+	case tc.FixedMovetime > 0:
+		return "movetime/" + tc.FixedMovetime.String()
+	case tc.FixedNodes > 0:
+		return fmt.Sprintf("nodes/%d", tc.FixedNodes)
+	default:
+		return fmt.Sprintf("depth/%d", tc.FixedDepth)
+	}
 }

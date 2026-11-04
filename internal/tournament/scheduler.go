@@ -56,8 +56,11 @@ type Pairing struct {
 
 	// StartFEN and StartMoves let pairings start from a custom opening.
 	// Empty StartFEN means the standard starting position.
-	StartFEN   string
-	StartMoves []string
+	StartFEN    string
+	StartMoves  []string
+	OpeningName string
+	ECO         string
+	Variation   string
 }
 
 // RunningEngine wraps an Engine with a stop function. Factories return
@@ -353,27 +356,32 @@ func (s *Scheduler) runOne(ctx context.Context, p Pairing) GameOutcome {
 		}
 	}
 	arb, err := New(Config{
-		White:       white.Engine,
-		Black:       black.Engine,
-		WhiteName:   p.White.Name,
-		BlackName:   p.Black.Name,
-		StartFEN:    p.StartFEN,
-		StartMoves:  p.StartMoves,
-		TimeControl: s.cfg.TimeControl,
-		MoveGrace:   s.cfg.MoveGrace,
-		MaxMoveTime: s.cfg.MaxMoveTime,
-		MaxPlies:    s.cfg.MaxPlies,
-		ResignScore: s.cfg.ResignScore,
-		ResignMoves: s.cfg.ResignMoves,
-		DrawScore:   s.cfg.DrawScore,
-		DrawMoves:   s.cfg.DrawMoves,
-		DrawMinPly:  s.cfg.DrawMinPly,
-		Event:       s.cfg.Event,
-		Site:        s.cfg.Site,
-		Round:       p.Round,
-		GameNumber:  p.GameNumber,
-		OnMove:      onMove,
-		OnInfo:      onInfo,
+		White:         white.Engine,
+		Black:         black.Engine,
+		WhiteName:     p.White.Name,
+		BlackName:     p.Black.Name,
+		StartFEN:      p.StartFEN,
+		StartMoves:    p.StartMoves,
+		TimeControl:   s.cfg.TimeControl,
+		MoveGrace:     s.cfg.MoveGrace,
+		MaxMoveTime:   s.cfg.MaxMoveTime,
+		MaxPlies:      s.cfg.MaxPlies,
+		ResignScore:   s.cfg.ResignScore,
+		ResignMoves:   s.cfg.ResignMoves,
+		DrawScore:     s.cfg.DrawScore,
+		DrawMoves:     s.cfg.DrawMoves,
+		DrawMinPly:    s.cfg.DrawMinPly,
+		Event:         s.cfg.Event,
+		Site:          s.cfg.Site,
+		Round:         p.Round,
+		GameNumber:    p.GameNumber,
+		OnMove:        onMove,
+		OnInfo:        onInfo,
+		WhiteIdentity: engineIdentity(white.Engine),
+		BlackIdentity: engineIdentity(black.Engine),
+		OpeningName:   p.OpeningName,
+		ECO:           p.ECO,
+		Variation:     p.Variation,
 	})
 	if err != nil {
 		out.Err = fmt.Errorf("arbiter: %w", err)
@@ -420,4 +428,12 @@ func (s *Scheduler) setupFailure(ctx context.Context, p Pairing, side chess.Side
 	arb.adjudicateForfeit(res, side, name, reason, cause)
 	out.Result, out.PGN = res, arb.AnnotatedPGN(res)
 	return out
+}
+
+// Keep display aliases in White/Black while recording the engine's own UCI id.
+func engineIdentity(e Engine) string {
+	if eng, ok := e.(*uci.Engine); ok {
+		return eng.Name
+	}
+	return ""
 }

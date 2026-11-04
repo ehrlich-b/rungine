@@ -50,8 +50,7 @@ func run() error {
 	concurrency := flag.Int("concurrency", 1, "max concurrent games")
 	tcSpec := flag.String("tc", "movetime=200ms", "time control: movetime=Nms | depth=N | nodes=N | T+I (seconds)")
 	format := flag.String("format", "match", "match | round-robin | gauntlet | swiss")
-	openingsFile := flag.String("openings", "", "PGN file with openings (optional)")
-	samplePly := flag.Int("sample-ply", 8, "plies to take per opening")
+	book := registerOpeningFlags(flag.CommandLine)
 	pairMode := flag.Bool("pair-mode", true, "play each opening twice with colors flipped")
 	liveDir := flag.String("live-dir", "", "publish live JSON snapshots to a new empty directory (no server)")
 	outputPGN := flag.String("output", "", "write all games as concatenated PGN to this file")
@@ -72,6 +71,10 @@ func run() error {
 		return errors.New("--engine-timeout must be positive")
 	}
 
+	if *pairMode && (*format == "match" || *format == "gauntlet") && *games%2 != 0 {
+		return errors.New("--pair-mode requires an even --games count")
+	}
+
 	if len(engines) < 2 {
 		return errors.New("need at least two --engine flags")
 	}
@@ -89,18 +92,12 @@ func run() error {
 		return err
 	}
 
-	var openings []tournament.Opening
-	if *openingsFile != "" {
-		f, err := os.Open(*openingsFile)
-		if err != nil {
-			return fmt.Errorf("open openings: %w", err)
-		}
-		openings, err = tournament.LoadOpeningsFromPGN(f, *samplePly)
-		f.Close()
-		if err != nil {
-			return fmt.Errorf("parse openings: %w", err)
-		}
-		fmt.Fprintf(os.Stderr, "loaded %d openings (%d plies each)\n", len(openings), *samplePly)
+	openings, err := book.load()
+	if err != nil {
+		return fmt.Errorf("parse openings: %w", err)
+	}
+	if len(openings) > 0 {
+		fmt.Fprintf(os.Stderr, "loaded %d openings\n", len(openings))
 	}
 
 	rand.New(rand.NewSource(*seed)).Shuffle(len(openings), func(i, j int) { openings[i], openings[j] = openings[j], openings[i] })

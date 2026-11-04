@@ -179,3 +179,37 @@ If storage is blocked or full, play and PGN export still work, with an inline
 notice. A failed write leaves the last successful checkpoint intact, so reload
 may recover an older completed prefix. In an opaque sandbox no checkpoint is
 available; its assets must permit CORS, and local engines use blob workers.
+
+### CLI opening books and PGN
+
+Run a reproducible paired match with a PGN book:
+
+```sh
+go run ./cmd/rungine-tournament \
+  --engine Alpha=/path/to/engine-a --engine Beta=/path/to/engine-b \
+  --games 40 --tc 10+0.1 --openings openings.pgn \
+  --openings-format pgn --openings-order random --seed 42 --plies 6 \
+  --pair-mode --output match.pgn
+```
+
+`--openings-format` accepts `epd` or `pgn` and defaults to the file extension.
+`--openings-order sequential` (the default) cycles in file order; `random`
+shuffles once with `--seed` before cycling. `--plies` (also `--sample-ply`)
+selects a PGN prefix; shorter games are skipped, and an empty usable book is
+an error. All mainline moves are validated, including moves beyond the prefix;
+illegal lines report their source line number. PGN FEN starts are supported.
+EPD books use one four-field position per line, with optional `id`, `hmvc` and
+`fmvn` operations. Blank lines and `#` comment lines are ignored.
+
+Pair mode gives the same opening to the same opponents with colors reversed.
+Match and gauntlet game counts must be even; Swiss plays two games per board
+in each round. Round robin schedules both legs consecutively.
+
+PGNs retain forced opening moves and Opening/ECO/Variation tags when supplied.
+White/Black hold display aliases; WhiteEngine/BlackEngine hold UCI engine names.
+Clock games write standard TimeControl values such as `10+0.1`, with `[%clk]`
+and wall elapsed `[%emt]` for each searched move, plus white-relative `[%eval]`
+(mates use `#N`) and reported depth, nodes and nps. Fractional clock seconds
+preserve exact timing; viewers can round them for display. Forced book moves
+have no search annotations. Diagnostic depth/nodes/movetime games use
+`TimeControl "-"` and a separate SearchLimit tag, with elapsed time but no clock.
