@@ -73,8 +73,9 @@ type RunningEngine struct {
 // applied. Startup faults forfeit the game; cancellation is GameOutcome.Err.
 type EngineFactory func(ctx context.Context, spec EngineSpec) (*RunningEngine, error)
 
-// DefaultEngineFactory spawns a *uci.Engine, calls Start, and applies
-// the spec's UCI options. The returned Stop calls eng.Stop, which
+// DefaultEngineFactory spawns a *uci.Engine, calls Start, applies
+// the spec's UCI options, and waits for new-game setup before timing play.
+// The returned Stop calls eng.Stop, which
 // quits the subprocess gracefully and force-kills if it doesn't exit.
 func DefaultEngineFactory(ctx context.Context, spec EngineSpec) (*RunningEngine, error) {
 	id := spec.Name
@@ -99,6 +100,10 @@ func DefaultEngineFactory(ctx context.Context, spec EngineSpec) (*RunningEngine,
 	if err := eng.IsReady(timeout); err != nil {
 		_ = eng.Stop()
 		return nil, fmt.Errorf("ready %s: %w", spec.Name, err)
+	}
+	if err := eng.NewGame(timeout); err != nil {
+		_ = eng.Stop()
+		return nil, fmt.Errorf("prepare %s: %w", spec.Name, err)
 	}
 	return &RunningEngine{Engine: eng, Stop: eng.Stop}, nil
 }

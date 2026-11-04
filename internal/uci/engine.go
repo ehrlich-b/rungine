@@ -244,6 +244,18 @@ func (e *Engine) StopSearch() error {
 	return e.sendCommand("stop")
 }
 
+// NewGame resets game-scoped engine state and waits for all setup to finish.
+// Call after setting options and before starting the game clock.
+func (e *Engine) NewGame(timeout time.Duration) error {
+	if e.State() != EngineStateReady {
+		return ErrEngineNotRunning
+	}
+	if err := e.sendCommand("ucinewgame"); err != nil {
+		return err
+	}
+	return e.IsReady(timeout)
+}
+
 // IsReady sends isready and waits for readyok.
 func (e *Engine) IsReady(timeout time.Duration) error {
 	if e.State() == EngineStateNone || e.State() == EngineStateStopped {

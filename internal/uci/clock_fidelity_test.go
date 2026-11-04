@@ -30,3 +30,43 @@ func TestBestMoveArrivalTimestampAndReadyState(t *testing.T) {
 		t.Fatalf("bestmove published before ready: %s", e.State())
 	}
 }
+
+type commandWriter struct{ commands chan string }
+
+func (w commandWriter) Write(p []byte) (int, error) { w.commands <- string(p); return len(p), nil }
+func (commandWriter) Close() error                  { return nil }
+
+func TestNewGameWaitsForReady(t *testing.T) {
+	e := NewEngine("instant", "unused")
+	e.ctx = context.Background()
+	e.state = EngineStateReady
+	e.outputCh = make(chan ParsedLine, 1)
+	commands := make(chan string, 2)
+	e.stdin = commandWriter{commands}
+	done := make(chan error, 1)
+	go func() { done <- e.NewGame(time.Second) }()
+	for _, want := range []string{"ucinewgame\n", "isready\n"} {
+		select {
+		case got := <-commands:
+			if got != want {
+				t.Fatalf("command %q, want %q", got, want)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("missing setup command")
+		}
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("setup returned before readyok: %v", err)
+	default:
+	}
+	e.outputCh <- ParsedLine{Type: "readyok"}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("setup ignored readyok")
+	}
+}
