@@ -17,3 +17,13 @@ test('browser routes provide viewer, engine and tournaments', async ({ page }) =
   await page.goto('/#/engines');
   await expect(page.getByRole('heading', { name: 'Engine', exact: true })).toBeVisible();
 });
+
+
+test('engine reports a missing Wasm asset without a best move', async ({ page }) => {
+  await page.route('**/engine/ngn.wasm', route => route.abort());
+  await page.goto('/#/engines');
+  await page.getByRole('button', { name: 'Find best move' }).click();
+  await expect(page.getByRole('alert')).toHaveText('Engine failed. Try again.', { timeout: 30000 });
+  await expect(page.getByRole('button', { name: 'Find best move' })).toBeEnabled();
+  await expect(page.getByText('Best move:')).toHaveCount(0);
+});

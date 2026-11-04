@@ -26,7 +26,7 @@ GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -p 2 -trimpath -buildvcs=false -ldfla
 
 The script copies `wasm_exec.js` from that same Go toolchain; keep it paired
 with `ngn.wasm`. Both generated files are excluded from Git and copied into
-`frontend/dist/engine` by Vite. Serve `frontend/dist` as plain static assets.
+`frontend/dist/build/engine` by Vite. Serve `frontend/dist/build` as plain static assets; `frontend/dist/index.html` is only a placeholder for an unbuilt checkout.
 To use the development server, run `npm run build:engine --prefix frontend`
 once before `npm run dev --prefix frontend`. Paths support Vite's base URL.
 No cross-origin isolation, SharedArrayBuffer, executable download at runtime,

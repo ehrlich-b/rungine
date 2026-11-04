@@ -17,3 +17,5 @@ printf '%s\n' '$ npm run build --prefix frontend'
 nice -n 10 npm run build --prefix frontend
 printf '%s\n' '$ git diff --check a20a192b521990ba7340afbda37e604ca309e999 HEAD'
 git diff --check a20a192b521990ba7340afbda37e604ca309e999 HEAD
+printf '%s\n' '$ verify static deployment from frontend/dist/build'
+nice -n 10 python3 scripts/test-static-deployment.py
