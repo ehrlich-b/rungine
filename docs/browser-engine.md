@@ -36,7 +36,7 @@ transposition table plus engine and Go runtime memory.
 
 ## Provenance
 
-NGN is pinned to `github.com/ehrlich-b/ngn` commit
+NGN is pinned to `gitlab.com/ehrlich-b/ngn` commit
 `bd2a55e92d806dd5927a2970d847e05285c90c6e` (2026-11-02).
 `third_party/ngn/SOURCE.json` records SHA-256 hashes of every
 vendored input: the portable engine package, internal support packages,

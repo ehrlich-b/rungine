@@ -1,0 +1,8 @@
+{
+  "name": "kibitz-chess",
+  "version": "0.1.0",
+  "description": "Self-contained chess game viewer for the web",
+  "license": "MIT",
+  "files": ["rungine-viewer.js", "THIRD_PARTY_NOTICES.txt"],
+  "main": "rungine-viewer.js"
+}

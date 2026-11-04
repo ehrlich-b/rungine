@@ -1,5 +1,7 @@
 # Rungine Design Document
 
+> Historical document: this describes an earlier direction and may be out of date.
+
 ## Executive Summary
 
 Rungine is a desktop chess application built on Wails v2 that serves as a universal UCI engine client. The core insight is that chess engines are commodity software - dozens of strong open-source engines exist - but the tooling to *use* them remains fragmented and user-hostile. Rungine makes engine installation one-click, multi-engine analysis seamless, and tournament running accessible.

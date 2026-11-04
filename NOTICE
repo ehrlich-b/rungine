@@ -1,0 +1,14 @@
+Kibitz / rungine notices
+
+Rungine code is Copyright (c) 2026 Bryan Ehrlich and licensed under MIT; see LICENSE.
+
+The standalone viewer is distributed separately from the NGN engine. Its bundle
+includes chess.js, Copyright (c) 2025 Jeff Hlywa, under BSD-2-Clause, and Svelte
+under MIT. Full notices are in web/viewer/THIRD_PARTY_NOTICES.txt.
+
+third_party/ngn contains NGN source and networks under GPL-3.0-only; see its
+LICENSE and NOTICE. Its browser build is a separate WebAssembly engine, not
+included in the viewer package. NGN's network was trained on data from
+official-stockfish/master-binpacks made available under ODbL 1.0; see
+third_party/ngn/LICENSES/TRAINING-DATA.txt and LICENSES/ODbL-1.0.txt there
+for attribution, alterations and terms.

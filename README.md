@@ -1,59 +1,46 @@
-# Rungine
+# Kibitz
 
-A chess workspace with local browser analysis and a desktop engine and tournament runner, built with Go, Svelte, and Wails.
+Kibitz is a web-first chess game viewer, engine runner and tournament runner.
+The embeddable viewer runs entirely in the browser, without a server API or a
+desktop shell. Its npm package is `kibitz-chess`.
 
-[Run ngn in the browser](docs/browser-engine.md): build plain web assets, import a PGN or FEN, and toggle Analyze for a local evaluation and best line.
-
-The v1 iteration builds on a working single-match prototype:
-
-- **Play:** choose two engines, watch one game, review moves, and rematch.
-- **Analyze:** explore positions and variations, compare engine lines, and keep analysis in local tabs.
-- **Tournaments:** configure a match, round robin, or gauntlet; watch live games, inspect results, and rerun.
-- **Engines:** install a curated engine or register a local UCI executable.
-
-See [V1.md](V1.md) for the current direction and verification gates. The older [DESIGN.md](DESIGN.md) and [TODO.md](TODO.md) describe historical architecture and backlog.
-
-## Development
-
-Requires Go, Node.js, and the Wails v2 CLI.
-
-```sh
-make dev
+```html
+<script src="./rungine-viewer.js" defer></script>
+<rungine-viewer src="./game.pgn"></rungine-viewer>
 ```
 
-Build the native app:
+Copy the viewer bundle to your site and serve the PGN from the same origin or
+with CORS enabled. See the [viewer guide](web/viewer/README.md) and
+[example](web/examples/demo/index.html) for inline PGN, playback and events.
+The existing element and event names retain their `rungine` spelling.
+
+## What runs where
+
+- The viewer and PGN replay run in the browser. Browser analysis runs the
+  bundled NGN engine locally in WebAssembly; see [browser analysis](docs/browser-engine.md).
+- Engine management, native UCI processes and tournament execution currently
+  use the local Go backend through the Wails desktop app or tournament CLI.
+  Browser analysis does not require the desktop backend.
+- The Wails shell remains available for desktop workflows; local engine and
+  tournament data lives in `~/.rungine` (override with `RUNGINE_DATA_DIR`).
+
+## Build and test
+
+Go 1.25+ and Node.js are required. From the repository root:
 
 ```sh
-make build
-```
-
-The Makefile selects Go 1.25.8 for Wails binding generation; override
-`WAILS_GO_TOOLCHAIN` if using a compatible toolchain. Native builds also require
-the platform dependencies documented by Wails.
-
-On macOS the build is at `build/bin/rungine.app`.
-
-A fresh checkout includes a placeholder frontend so Go checks work before the
-frontend is built. If the app shows “frontend not built; run make build”, run
-`make build` to build the frontend and native app. The build writes generated assets under `frontend/dist/build`, which is ignored
-by Git; the app uses those assets when present and otherwise serves the placeholder.
-The tracked placeholder remains unchanged after a build, so it cannot accidentally
-be committed with references to ignored assets.
-
-## Verification
-
-```sh
-go test ./...
+npm ci --prefix frontend
+npm run build:viewer --prefix frontend
 npm run build --prefix frontend
-npm run test:e2e:install --prefix frontend
-npm run test:e2e --prefix frontend -- --workers=1
+go vet ./...
+go test ./...
 ```
 
-The normal backend suite uses synthetic fixtures. Actual engines are opt-in:
-
-```sh
-RUNGINE_TEST_ENGINE=/absolute/path/to/stockfish go test -run TestV0RealEngineLifecycle .
-```
+Serve `frontend/dist/build` as static assets after the frontend build. The
+viewer bundle is `web/viewer/rungine-viewer.js`. For the desktop app, `make
+build` also requires the Wails v2 CLI and its platform dependencies. See
+[V1.md](V1.md) for project direction; [DESIGN.md](DESIGN.md) and
+[TODO.md](TODO.md) are historical.
 
 Avoid real-engine checks on battery; stored replays and browser mocks cover UI changes.
 
@@ -146,3 +133,11 @@ tally, then regenerates Go vectors and runs a fresh bounded 40-game match.
 
 Native tournaments can publish live games as plain static files with `--live-dir`.
 See [Live matches](web/live/README.md) for the feed format and browser page.
+
+## Licenses
+
+Kibitz's rungine code is [MIT](LICENSE). The separately distributed viewer
+contains chess.js (BSD-2-Clause) and Svelte (MIT); its notices accompany the
+bundle. The browser engine under [third_party/ngn](third_party/ngn) is
+GPL-3.0-only, with source and training-data attribution alongside it. See
+[NOTICE](NOTICE) for the boundary and details.

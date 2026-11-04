@@ -1,5 +1,7 @@
 # Rungine TODO
 
+> Historical document: this describes an earlier direction and may be out of date.
+
 **Mission:** A world-class engine tournament runner and viewer. The runner schedules and arbitrates UCI engine matches at scale; the viewer presents live games, crosstables, and analysis with TCEC-quality polish.
 
 Reference points: Cute Chess and fast-chess (runner correctness), TCEC broadcast (live viewer UX), Banksia GUI (engine management UX). Goal is to beat all three on the combined experience.
