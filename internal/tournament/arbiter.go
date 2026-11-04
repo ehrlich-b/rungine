@@ -71,6 +71,9 @@ type Config struct {
 	// Defaults to 250ms if zero.
 	MoveGrace time.Duration
 
+	// MaxMoveTime bounds searches even for depth/node controls (default 10m).
+	MaxMoveTime time.Duration
+
 	// MaxPlies caps the game length (0 = no cap). When reached, the game
 	// is adjudicated as a draw. Useful for tests and fixed-depth runs.
 	MaxPlies int
@@ -93,9 +96,10 @@ type Config struct {
 
 	// Event, Site, and Round populate the matching PGN tags. All optional;
 	// missing tags are written as "?".
-	Event string
-	Site  string
-	Round string
+	Event      string
+	Site       string
+	Round      string
+	GameNumber int
 
 	// OnMove, when non-nil, is invoked after each move is appended to the
 	// game record. The provided FEN reflects the position after the move.
@@ -245,6 +249,7 @@ func (a *Arbiter) Game() *chess.Game {
 // context cancellation between moves and while waiting for bestmoves.
 func (a *Arbiter) Run(ctx context.Context) (*Result, error) {
 	result := &Result{
+		Outcome: a.game.Outcome(), Reason: a.game.Reason(),
 		Game:      a.game,
 		StartedAt: time.Now(),
 	}
@@ -255,8 +260,14 @@ func (a *Arbiter) Run(ctx context.Context) (*Result, error) {
 		result.BlackClock = a.blackClock
 	}()
 
-	if err := a.broadcastPosition(); err != nil {
-		return nil, err
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
+	if a.broadcastPosition(result) {
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
+		return result, nil
 	}
 
 	for a.game.Outcome() == chess.Ongoing {
@@ -276,7 +287,10 @@ func (a *Arbiter) Run(ctx context.Context) (*Result, error) {
 
 		moveStart := time.Now()
 		if err := engine.Go(params); err != nil {
-			a.adjudicateForfeit(result, side, name, chess.ReasonAdjudication, fmt.Errorf("go: %w", err))
+			if canceled := ctx.Err(); canceled != nil {
+				return result, canceled
+			}
+			a.adjudicateForfeit(result, side, name, chess.ReasonEngineFailure, fmt.Errorf("go: %w", err))
 			return result, nil
 		}
 
@@ -284,6 +298,9 @@ func (a *Arbiter) Run(ctx context.Context) (*Result, error) {
 		elapsed := time.Since(moveStart)
 
 		if err != nil {
+			if canceled := ctx.Err(); canceled != nil {
+				return result, canceled
+			}
 			// Tell the engine to abort its search before we move on.
 			_ = engine.StopSearch()
 			switch {
@@ -293,10 +310,10 @@ func (a *Arbiter) Run(ctx context.Context) (*Result, error) {
 				a.adjudicateForfeit(result, side, name, chess.ReasonTimeForfeit, err)
 				return result, nil
 			case errors.Is(err, errEngineCrashed):
-				a.adjudicateForfeit(result, side, name, chess.ReasonAdjudication, err)
+				a.adjudicateForfeit(result, side, name, chess.ReasonEngineFailure, err)
 				return result, nil
 			default:
-				a.adjudicateForfeit(result, side, name, chess.ReasonAdjudication, err)
+				a.adjudicateForfeit(result, side, name, chess.ReasonEngineFailure, err)
 				return result, nil
 			}
 		}
@@ -342,8 +359,11 @@ func (a *Arbiter) Run(ctx context.Context) (*Result, error) {
 			return result, nil
 		}
 
-		if err := a.broadcastPosition(); err != nil {
-			return nil, err
+		if a.broadcastPosition(result) {
+			if err := ctx.Err(); err != nil {
+				return result, err
+			}
+			return result, nil
 		}
 	}
 
@@ -387,7 +407,12 @@ func (a *Arbiter) buildGoParams(side chess.Side) uci.GoParams {
 	}
 }
 
-func (a *Arbiter) moveDeadline(side chess.Side) time.Duration {
+func (a *Arbiter) moveDeadline(side chess.Side) (deadline time.Duration) {
+	defer func() {
+		if a.cfg.MaxMoveTime > 0 && deadline > a.cfg.MaxMoveTime {
+			deadline = a.cfg.MaxMoveTime
+		}
+	}()
 	tc := a.cfg.TimeControl
 	switch {
 	case tc.FixedMovetime > 0:
@@ -446,17 +471,17 @@ func (a *Arbiter) clockExpired(side chess.Side) bool {
 	return a.blackClock <= 0
 }
 
-func (a *Arbiter) broadcastPosition() error {
-	// The game history already includes StartMoves applied by New.
-	all := a.game.MovesUCI()
-
-	if err := a.cfg.White.SetPosition(a.cfg.StartFEN, all); err != nil {
-		return fmt.Errorf("white setposition: %w", err)
+// broadcastPosition attributes a failed write to the engine that lost its input.
+func (a *Arbiter) broadcastPosition(result *Result) bool {
+	moves := a.game.MovesUCI()
+	for _, side := range []chess.Side{chess.White, chess.Black} {
+		engine, name := a.engineFor(side)
+		if err := engine.SetPosition(a.cfg.StartFEN, moves); err != nil {
+			a.adjudicateForfeit(result, side, name, chess.ReasonEngineFailure, fmt.Errorf("setposition: %w", err))
+			return true
+		}
 	}
-	if err := a.cfg.Black.SetPosition(a.cfg.StartFEN, all); err != nil {
-		return fmt.Errorf("black setposition: %w", err)
-	}
-	return nil
+	return false
 }
 
 var (
@@ -723,6 +748,9 @@ func (a *Arbiter) renderPGN(result *Result) string {
 		tag("Date", "")
 	}
 	tag("Round", a.cfg.Round)
+	if a.cfg.GameNumber > 0 {
+		tag("GameNumber", strconv.Itoa(a.cfg.GameNumber))
+	}
 	tag("White", a.cfg.WhiteName)
 	tag("Black", a.cfg.BlackName)
 

@@ -25,6 +25,9 @@ type Engine struct {
 	Author     string
 	BinaryPath string
 
+	// HandshakeTimeout bounds each UCI startup handshake (default 5s).
+	HandshakeTimeout time.Duration
+
 	process *exec.Cmd
 	stdin   io.WriteCloser
 	stdout  io.ReadCloser
@@ -93,6 +96,8 @@ func (e *Engine) Start(ctx context.Context) error {
 
 	// Start process
 	e.process = exec.CommandContext(e.ctx, e.BinaryPath)
+	configureProcess(e.process)
+	e.process.Cancel = func() error { return killProcess(e.process) }
 
 	var err error
 	e.stdin, err = e.process.StdinPipe()
@@ -150,11 +155,18 @@ func (e *Engine) Stop() error {
 	case <-time.After(500 * time.Millisecond):
 		// Force kill
 		if e.process != nil && e.process.Process != nil {
-			e.process.Process.Kill()
+			killProcess(e.process)
 		}
 	}
 
+	// Also remove descendants after a graceful parent exit.
+	if e.process != nil && e.process.Process != nil {
+		_ = killProcess(e.process)
+	}
 	e.cancel()
+	if e.process != nil && e.process.Process != nil {
+		<-e.doneCh // Wait reaps the child before Stop returns.
+	}
 	e.setState(EngineStateStopped)
 	return nil
 }
@@ -251,7 +263,10 @@ func (e *Engine) initUCI() error {
 	}
 
 	// Wait for uciok with timeout
-	timeout := 5 * time.Second
+	timeout := e.HandshakeTimeout
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 
@@ -302,8 +317,7 @@ func (e *Engine) waitFor(responseType string, timeout time.Duration) error {
 			if line.Type == responseType {
 				return nil
 			}
-			// Process other lines while waiting
-			e.handleLine(line)
+			// readLoop already dispatched analysis and bestmove lines.
 		case <-timer.C:
 			return fmt.Errorf("%w: waiting for %s", ErrEngineTimeout, responseType)
 		case <-e.ctx.Done():

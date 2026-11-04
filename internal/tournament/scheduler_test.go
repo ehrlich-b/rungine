@@ -208,9 +208,9 @@ func TestSchedulerConcurrencyOne(t *testing.T) {
 	}
 }
 
-func TestSchedulerFactoryErrorPropagated(t *testing.T) {
+func TestSchedulerFactoryErrorForfeits(t *testing.T) {
 	// Black's factory always fails — white should still spawn and stop
-	// cleanly, and the outcome should carry the error.
+	// cleanly, and the outcome should score a black forfeit.
 	stopped := false
 	factory := func(ctx context.Context, spec EngineSpec) (*RunningEngine, error) {
 		if spec.Name == "B" {
@@ -233,8 +233,8 @@ func TestSchedulerFactoryErrorPropagated(t *testing.T) {
 		Black:      EngineSpec{Name: "B"},
 	}})
 
-	if len(out) != 1 || out[0].Err == nil {
-		t.Fatalf("expected one outcome with error, got %+v", out)
+	if len(out) != 1 || out[0].Err != nil || out[0].Result == nil || out[0].Result.Outcome != chess.WhiteWins || out[0].Result.Reason != chess.ReasonEngineFailure {
+		t.Fatalf("expected one scored black forfeit, got %+v", out)
 	}
 	if !stopped {
 		t.Error("white should have been Stopped after black setup failed")

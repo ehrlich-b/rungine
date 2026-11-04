@@ -885,10 +885,58 @@ func TestArbiterOpeningRoundTrip(t *testing.T) {
 	}
 }
 
+func TestArbiterPositionWriteForfeit(t *testing.T) {
+	for _, side := range []chess.Side{chess.White, chess.Black} {
+		t.Run(string(side), func(t *testing.T) {
+			w, b := newScripted(nil), newScripted(nil)
+			loser, outcome := "W", chess.BlackWins
+			if side == chess.White {
+				w.setPosErr = errors.New("closed input")
+			} else {
+				b.setPosErr = errors.New("closed input")
+				loser, outcome = "B", chess.WhiteWins
+			}
+			arb, _ := New(Config{White: w, Black: b, WhiteName: "W", BlackName: "B"})
+			result, err := arb.Run(context.Background())
+			if err != nil || result == nil || result.Outcome != outcome || result.Loser != loser || result.Reason != chess.ReasonEngineFailure {
+				t.Fatalf("position fault not scored: %+v, %v", result, err)
+			}
+		})
+	}
+}
+
 func TestRenderPGNIncludesOpening(t *testing.T) {
 	cfg := Config{StartMoves: []string{"e2e4", "e7e5"}}
 	got := RenderPGN(cfg, &Result{Outcome: chess.Ongoing})
 	if !strings.Contains(got, "1. e4 e5 *") {
 		t.Fatalf("opening missing from snapshot PGN: %s", got)
+	}
+}
+
+func TestArbiterOpeningBroadcast(t *testing.T) {
+	w, b := newScripted(nil), newScripted([]string{"e7e5"})
+	arb, err := New(Config{White: w, Black: b, StartMoves: []string{"e2e4"}, MaxPlies: 2, TimeControl: TimeControl{FixedDepth: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = arb.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, engine := range []*scripted{w, b} {
+		if !slices.Equal(engine.positions[0], []string{"e2e4"}) {
+			t.Fatalf("opening duplicated: %v", engine.positions[0])
+		}
+	}
+}
+
+func TestArbiterCanceledPositionIsNotForfeit(t *testing.T) {
+	w, b := newScripted(nil), newScripted(nil)
+	w.setPosErr = errors.New("closed input")
+	arb, _ := New(Config{White: w, Black: b})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	result, err := arb.Run(ctx)
+	if !errors.Is(err, context.Canceled) || result.Outcome != chess.Ongoing || result.Reason != chess.ReasonInProgress {
+		t.Fatalf("cancellation scored as fault: %+v, %v", result, err)
 	}
 }

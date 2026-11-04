@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"math"
+	"math/rand"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -37,6 +38,11 @@ func main() {
 }
 
 func run() error {
+	args, err := resumeArguments(os.Args[1:])
+	if err != nil {
+		return err
+	}
+	statePath, resume, seed, engineTimeout := recoveryFlags()
 	var engines stringList
 	flag.Var(&engines, "engine", "engine spec, repeatable: name=path or just path")
 	games := flag.Int("games", 10, "games per pair (match/gauntlet) or cycles (round-robin)")
@@ -59,7 +65,12 @@ func run() error {
 	drawMoves := flag.Int("draw-moves", 8, "consecutive plies for draw adjudication")
 	drawMinPly := flag.Int("draw-min-ply", 60, "earliest ply at which draw adjudication can fire")
 
-	flag.Parse()
+	if err := flag.CommandLine.Parse(args); err != nil {
+		return err
+	}
+	if *engineTimeout <= 0 {
+		return errors.New("--engine-timeout must be positive")
+	}
 
 	if len(engines) < 2 {
 		return errors.New("need at least two --engine flags")
@@ -70,6 +81,9 @@ func run() error {
 		return err
 	}
 
+	for i := range specs {
+		specs[i].StartupTimeout = *engineTimeout
+	}
 	tc, err := parseTimeControl(*tcSpec)
 	if err != nil {
 		return err
@@ -89,7 +103,9 @@ func run() error {
 		fmt.Fprintf(os.Stderr, "loaded %d openings (%d plies each)\n", len(openings), *samplePly)
 	}
 
+	rand.New(rand.NewSource(*seed)).Shuffle(len(openings), func(i, j int) { openings[i], openings[j] = openings[j], openings[i] })
 	cfg := tournament.SchedulerConfig{
+		MaxMoveTime: *engineTimeout,
 		Concurrency: *concurrency,
 		TimeControl: tc,
 		MaxPlies:    *maxPlies,
@@ -163,13 +179,17 @@ func run() error {
 		complete := cfg.OnGameComplete
 		cfg.OnGameComplete = func(o tournament.GameOutcome) { feed.Complete(o); complete(o) }
 	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	recovery, err := newRecovery(*statePath, *resume, args)
+	if err != nil {
+		return err
+	}
+	recovery.hook(&cfg, cancel)
 	sch, err := tournament.NewScheduler(cfg)
 	if err != nil {
 		return err
 	}
-
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
 
 	var outcomes []tournament.GameOutcome
 	switch *format {
@@ -181,14 +201,14 @@ func run() error {
 			White: specs[0], Black: specs[1],
 			Games: *games, Openings: openings, PairMode: *pairMode,
 		})
-		outcomes = sch.Run(ctx, pairings)
+		outcomes = recovery.run(ctx, sch, pairings)
 
 	case "round-robin":
 		pairings := tournament.BuildRoundRobin(tournament.RoundRobinSpec{
 			Engines: specs, Cycles: *games,
 			Openings: openings, PairMode: *pairMode,
 		})
-		outcomes = sch.Run(ctx, pairings)
+		outcomes = recovery.run(ctx, sch, pairings)
 
 	case "gauntlet":
 		if len(specs) < 2 {
@@ -200,7 +220,7 @@ func run() error {
 			GamesPerOpponent: *games,
 			Openings:         openings, PairMode: *pairMode,
 		})
-		outcomes = sch.Run(ctx, pairings)
+		outcomes = recovery.run(ctx, sch, pairings)
 
 	case "swiss":
 		gameStart := 1
@@ -214,7 +234,7 @@ func run() error {
 				break
 			}
 			fmt.Fprintf(os.Stderr, "round %d/%d: %d games\n", r, *rounds, len(roundPairings))
-			roundOutcomes := sch.Run(ctx, roundPairings)
+			roundOutcomes := recovery.run(ctx, sch, roundPairings)
 			outcomes = append(outcomes, roundOutcomes...)
 			gameStart += len(roundPairings)
 			if ctx.Err() != nil {
@@ -243,16 +263,19 @@ func run() error {
 		fmt.Printf("LOS %.6f\n", stats.LOS)
 	}
 
+	if recovery.err != nil {
+		return fmt.Errorf("save state: %w", recovery.err)
+	}
 	if *outputPGN != "" {
 		var sb strings.Builder
 		for _, o := range outcomes {
-			if o.PGN == "" {
+			if o.PGN == "" || o.Err != nil || o.Result == nil || o.Result.Outcome == "*" {
 				continue
 			}
 			sb.WriteString(o.PGN)
 			sb.WriteString("\n\n")
 		}
-		if err := os.WriteFile(*outputPGN, []byte(sb.String()), 0o644); err != nil {
+		if err := atomicWrite(*outputPGN, []byte(sb.String())); err != nil {
 			return fmt.Errorf("write PGN: %w", err)
 		}
 		fmt.Fprintf(os.Stderr, "wrote %d games to %s\n", len(outcomes), *outputPGN)

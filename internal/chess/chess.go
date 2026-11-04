@@ -28,16 +28,17 @@ const (
 type Reason string
 
 const (
-	ReasonInProgress   Reason = ""
-	ReasonCheckmate    Reason = "checkmate"
-	ReasonStalemate    Reason = "stalemate"
-	ReasonInsufficient Reason = "insufficient material"
-	ReasonFiftyMove    Reason = "fifty-move rule"
-	ReasonThreefold    Reason = "threefold repetition"
-	ReasonResignation  Reason = "resignation"
-	ReasonIllegalMove  Reason = "illegal move"
-	ReasonTimeForfeit  Reason = "time forfeit"
-	ReasonAdjudication Reason = "adjudication"
+	ReasonInProgress    Reason = ""
+	ReasonCheckmate     Reason = "checkmate"
+	ReasonStalemate     Reason = "stalemate"
+	ReasonInsufficient  Reason = "insufficient material"
+	ReasonFiftyMove     Reason = "fifty-move rule"
+	ReasonThreefold     Reason = "threefold repetition"
+	ReasonResignation   Reason = "resignation"
+	ReasonEngineFailure Reason = "engine failure"
+	ReasonIllegalMove   Reason = "illegal move"
+	ReasonTimeForfeit   Reason = "time forfeit"
+	ReasonAdjudication  Reason = "adjudication"
 )
 
 // Side is "w" or "b".

@@ -30,6 +30,9 @@ type EngineSpec struct {
 	// Options is the set of UCI options applied immediately after the
 	// engine reaches the ready state.
 	Options map[string]string
+
+	// StartupTimeout bounds UCI initialization and readiness (default 5s).
+	StartupTimeout time.Duration
 }
 
 // Pairing describes one game in the tournament.
@@ -67,7 +70,7 @@ type RunningEngine struct {
 
 // EngineFactory creates and starts a UCI engine from a spec. On success
 // the engine must already be in the Ready state and have any UCI options
-// applied. Errors are surfaced as GameOutcome.Err.
+// applied. Startup faults forfeit the game; cancellation is GameOutcome.Err.
 type EngineFactory func(ctx context.Context, spec EngineSpec) (*RunningEngine, error)
 
 // DefaultEngineFactory spawns a *uci.Engine, calls Start, and applies
@@ -79,6 +82,7 @@ func DefaultEngineFactory(ctx context.Context, spec EngineSpec) (*RunningEngine,
 		id = spec.BinaryPath
 	}
 	eng := uci.NewEngine(id, spec.BinaryPath)
+	eng.HandshakeTimeout = spec.StartupTimeout
 	if err := eng.Start(ctx); err != nil {
 		return nil, fmt.Errorf("start %s: %w", spec.Name, err)
 	}
@@ -87,6 +91,14 @@ func DefaultEngineFactory(ctx context.Context, spec EngineSpec) (*RunningEngine,
 			_ = eng.Stop()
 			return nil, fmt.Errorf("setoption %s=%s: %w", k, v, err)
 		}
+	}
+	timeout := spec.StartupTimeout
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	if err := eng.IsReady(timeout); err != nil {
+		_ = eng.Stop()
+		return nil, fmt.Errorf("ready %s: %w", spec.Name, err)
 	}
 	return &RunningEngine{Engine: eng, Stop: eng.Stop}, nil
 }
@@ -102,8 +114,9 @@ type SchedulerConfig struct {
 
 	// MaxPlies, MoveGrace, and the adjudication knobs are forwarded to
 	// each game's arbiter.
-	MaxPlies  int
-	MoveGrace time.Duration
+	MaxPlies    int
+	MoveGrace   time.Duration
+	MaxMoveTime time.Duration
 
 	ResignScore int
 	ResignMoves int
@@ -290,6 +303,9 @@ func (s *Scheduler) Run(ctx context.Context, pairings []Pairing) []GameOutcome {
 }
 
 func (s *Scheduler) runOne(ctx context.Context, p Pairing) GameOutcome {
+	if err := ctx.Err(); err != nil {
+		return GameOutcome{Pairing: p, Err: err}
+	}
 	if s.cfg.OnGameStart != nil {
 		s.cfg.OnGameStart(p)
 	}
@@ -303,14 +319,14 @@ func (s *Scheduler) runOne(ctx context.Context, p Pairing) GameOutcome {
 
 	white, err := s.cfg.Factory(ctx, p.White)
 	if err != nil {
-		out.Err = fmt.Errorf("white setup: %w", err)
+		out = s.setupFailure(ctx, p, chess.White, err)
 		return out
 	}
 	defer white.Stop()
 
 	black, err := s.cfg.Factory(ctx, p.Black)
 	if err != nil {
-		out.Err = fmt.Errorf("black setup: %w", err)
+		out = s.setupFailure(ctx, p, chess.Black, err)
 		return out
 	}
 	defer black.Stop()
@@ -340,6 +356,7 @@ func (s *Scheduler) runOne(ctx context.Context, p Pairing) GameOutcome {
 		StartMoves:  p.StartMoves,
 		TimeControl: s.cfg.TimeControl,
 		MoveGrace:   s.cfg.MoveGrace,
+		MaxMoveTime: s.cfg.MaxMoveTime,
 		MaxPlies:    s.cfg.MaxPlies,
 		ResignScore: s.cfg.ResignScore,
 		ResignMoves: s.cfg.ResignMoves,
@@ -349,6 +366,7 @@ func (s *Scheduler) runOne(ctx context.Context, p Pairing) GameOutcome {
 		Event:       s.cfg.Event,
 		Site:        s.cfg.Site,
 		Round:       p.Round,
+		GameNumber:  p.GameNumber,
 		OnMove:      onMove,
 		OnInfo:      onInfo,
 	})
@@ -365,5 +383,36 @@ func (s *Scheduler) runOne(ctx context.Context, p Pairing) GameOutcome {
 	if res != nil {
 		out.PGN = arb.AnnotatedPGN(res)
 	}
+	return out
+}
+
+// Setup faults lose this game; cancellation leaves it unfinished for resume.
+func (s *Scheduler) setupFailure(ctx context.Context, p Pairing, side chess.Side, cause error) GameOutcome {
+	out := GameOutcome{Pairing: p}
+	if ctx.Err() != nil {
+		out.Err = ctx.Err()
+		return out
+	}
+	// No engine methods are called while constructing a game record.
+	placeholder := &uci.Engine{}
+	arb, err := New(Config{White: placeholder, Black: placeholder,
+		WhiteName: p.White.Name, BlackName: p.Black.Name,
+		StartFEN: p.StartFEN, StartMoves: p.StartMoves, TimeControl: s.cfg.TimeControl,
+		Event: s.cfg.Event, Site: s.cfg.Site, Round: p.Round, GameNumber: p.GameNumber})
+	if err != nil {
+		out.Err = err
+		return out
+	}
+	name := p.White.Name
+	if side == chess.Black {
+		name = p.Black.Name
+	}
+	res := &Result{Game: arb.Game(), StartedAt: time.Now(), EndedAt: time.Now(), PlyCount: len(p.StartMoves)}
+	reason := chess.ReasonEngineFailure
+	if errors.Is(cause, uci.ErrEngineTimeout) {
+		reason = chess.ReasonTimeForfeit
+	}
+	arb.adjudicateForfeit(res, side, name, reason, cause)
+	out.Result, out.PGN = res, arb.AnnotatedPGN(res)
 	return out
 }
