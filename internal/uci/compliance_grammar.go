@@ -32,6 +32,11 @@ func validateComplianceOption(f []string) error {
 	}
 	values := map[string]string{}
 	var variants []string
+	// Only delimiters for this option type end a value. In particular, min
+	// and max are ordinary words in combo defaults and variants.
+	isField := func(token string) bool {
+		return token == "default" || (kind == "spin" && (token == "min" || token == "max")) || (kind == "combo" && token == "var")
+	}
 	for i := typeIndex + 2; i < len(f); {
 		key := f[i]
 		i++
@@ -41,7 +46,7 @@ func validateComplianceOption(f []string) error {
 			return fmt.Errorf("unknown option field %q", key)
 		}
 		start := i
-		for i < len(f) && f[i] != "default" && f[i] != "min" && f[i] != "max" && f[i] != "var" {
+		for i < len(f) && !isField(f[i]) {
 			i++
 		}
 		value := strings.Join(f[start:i], " ")
@@ -116,13 +121,6 @@ func complianceMove(move string) bool {
 	}
 	return len(move) == 4 || strings.ContainsRune("qrbn", rune(move[4]))
 }
-func complianceInfoKeyword(key string) bool {
-	switch key {
-	case "depth", "seldepth", "time", "nodes", "pv", "multipv", "score", "currmove", "currmovenumber", "hashfull", "nps", "tbhits", "sbhits", "cpuload", "string", "refutation", "currline", "wdl":
-		return true
-	}
-	return false
-}
 func validateComplianceInfo(f []string) error {
 	if len(f) == 0 {
 		return fmt.Errorf("empty info")
@@ -171,15 +169,14 @@ func validateComplianceInfo(f []string) error {
 				}
 			}
 			start := i
-			for i < len(f) && !complianceInfoKeyword(f[i]) {
-				if !complianceMove(f[i]) {
-					return fmt.Errorf("invalid info %s move %q", key, f[i])
-				}
+			for i < len(f) && complianceMove(f[i]) {
 				i++
 			}
 			if start == i {
 				return fmt.Errorf("info %s needs moves", key)
 			}
+			// An unknown token ends the move list and is handled as an
+			// extension below; subsequent known fields remain strict.
 		case "wdl":
 			for n := 0; n < 3; n++ {
 				if i == len(f) {

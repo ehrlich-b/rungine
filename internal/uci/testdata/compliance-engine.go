@@ -33,6 +33,9 @@ func main() {
 			} else {
 				fmt.Println("option name Hash type spin default 16 min 1 max 128")
 				fmt.Println("option name Style type combo default Very Solid var Very Solid var Aggressive")
+				if mode == "combo-keywords" {
+					fmt.Println("option name Strength type combo default max strength var max strength var min strength var Safe")
+				}
 				fmt.Println("option name OwnBook type check default false")
 				fmt.Println("option name Path type string default")
 				fmt.Println("option name Clear Hash type button")
@@ -75,7 +78,11 @@ func main() {
 			if mode == "malformed-info" {
 				fmt.Println("info depth banana nodes 42")
 			} else {
-				fmt.Println("info depth 2 seldepth 3 score cp -12 nodes 42 time 1 nps 42000 hashfull 0 pv " + best)
+				info := "info depth 2 seldepth 3 score cp -12 nodes 42 time 1 nps 42000 hashfull 0 pv " + best
+				if mode == "info-extension" {
+					info += " vendor 7"
+				}
+				fmt.Println(info)
 			}
 			infinite = command == "go infinite"
 			if mode == "illegal-bestmove" {
@@ -87,15 +94,42 @@ func main() {
 			if infinite && mode != "ignored-stop" {
 				fmt.Println("bestmove " + best)
 				infinite = false
+				if mode == "trailing-info" {
+					fmt.Println("info depth banana")
+				}
+				if mode == "trailing-bestmove" {
+					fmt.Println("bestmove " + best)
+				}
 			}
 		case command == "quit":
-			if mode == "quit-hang" {
+			if mode == "quit-close-stdout-hang" {
+				_ = os.Stdout.Close()
+			}
+			if mode == "quit-hang" || mode == "quit-close-stdout-hang" {
 				for {
 					time.Sleep(time.Hour)
 				}
 			}
 			if mode == "bad-exit" {
 				os.Exit(9)
+			}
+			if mode == "quit-info" || mode == "quit-malformed-info" {
+				// Exceed the reader channel's capacity to exercise draining even
+				// when process exit races with buffered scanner output.
+				for i := 0; i < 128; i++ {
+					fmt.Println("info depth 2 nodes 42 pv " + best + " vendor 7")
+				}
+				if mode == "quit-malformed-info" {
+					fmt.Println("info depth banana")
+				}
+			}
+			if mode == "quit-flood" {
+				for {
+					fmt.Println("info string still shutting down")
+				}
+			}
+			if mode == "quit-long-info" {
+				fmt.Println("info string " + strings.Repeat("x", 70*1024))
 			}
 			return
 		}

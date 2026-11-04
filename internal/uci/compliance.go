@@ -149,7 +149,6 @@ func CheckCompliance(ctx context.Context, engine string, args []string, timeout 
 		return
 	}
 	s.pass("stop", "stop")
-	s.pass("info", "")
 	step = "quit"
 	if err := s.send("quit"); err != nil {
 		fail(err)
@@ -157,21 +156,11 @@ func CheckCompliance(ctx context.Context, engine string, args []string, timeout 
 	}
 	s.pass("quit", "quit")
 	step = "exit"
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	select {
-	case <-s.exited:
-		if s.waitErr != nil {
-			fail(fmt.Errorf("engine exit: %w", s.waitErr))
-			return
-		}
-	case <-timer.C:
-		fail(fmt.Errorf("timeout waiting for exit after quit"))
-		return
-	case <-ctx.Done():
-		fail(ctx.Err())
+	if err := s.shutdown(); err != nil {
+		fail(err)
 		return
 	}
+	s.pass("info", "")
 	s.pass("exit", "")
 	report.Passed = true
 	return
@@ -225,6 +214,57 @@ func (s *complianceSession) start(engine string, args []string) error {
 	}()
 	return nil
 }
+
+func (s *complianceSession) shutdown() error {
+	timer := time.NewTimer(s.timeout)
+	defer timer.Stop()
+	lines, exited := s.lines, s.exited
+	// Process exit and stdout EOF are independent. Drain the scanner through
+	// EOF even if Wait has already returned, and still wait for process exit
+	// if the engine closes stdout first. Neither output nor a flood resets time.
+	for lines != nil || exited != nil {
+		select {
+		case <-timer.C:
+			return fmt.Errorf("timeout waiting for exit and stdout EOF after quit")
+		case <-s.ctx.Done():
+			return s.ctx.Err()
+		default:
+		}
+		select {
+		case line, ok := <-lines:
+			if !ok {
+				lines = nil
+				continue
+			}
+			if line.err != nil {
+				return fmt.Errorf("engine stdout: %w", line.err)
+			}
+			fields := strings.Fields(line.text)
+			if len(fields) == 0 {
+				continue
+			}
+			switch fields[0] {
+			case "info":
+				if err := s.info(fields[1:]); err != nil {
+					return protocolError("info", "%v: %s", err, line.text)
+				}
+			case "bestmove":
+				return protocolError("bestmove", "unsolicited bestmove: %s", line.text)
+			}
+		case <-exited:
+			exited = nil
+		case <-timer.C:
+			return fmt.Errorf("timeout waiting for exit and stdout EOF after quit")
+		case <-s.ctx.Done():
+			return s.ctx.Err()
+		}
+	}
+	if s.waitErr != nil {
+		return fmt.Errorf("engine exit: %w", s.waitErr)
+	}
+	return nil
+}
+
 func (s *complianceSession) send(command string) error {
 	done := make(chan error, 1)
 	go func() { _, err := io.WriteString(s.stdin, command+"\n"); done <- err }()

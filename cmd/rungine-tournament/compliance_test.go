@@ -29,9 +29,14 @@ func TestComplianceCLI(t *testing.T) {
 		step string
 	}{
 		{"valid", []string{"--compliance", engine, "--mode", "valid"}, 0, ""},
+		{"combo keywords", []string{"--compliance", engine, "--mode", "combo-keywords"}, 0, ""},
+		{"info extension", []string{"--compliance", engine, "--mode", "info-extension"}, 0, ""},
+		{"shutdown info", []string{"--compliance", engine, "--mode", "quit-info"}, 0, ""},
 		{"equals", []string{"--compliance=" + engine, "--mode", "valid"}, 0, ""},
 		{"illegal", []string{"--compliance", engine, "--mode", "illegal-bestmove"}, 1, "bestmove"},
 		{"malformed", []string{"--compliance", engine, "--mode", "malformed-info"}, 1, "info"},
+		{"trailing malformed", []string{"--compliance", engine, "--mode", "trailing-info"}, 1, "info"},
+		{"quit malformed", []string{"--compliance", engine, "--mode", "quit-malformed-info"}, 1, "info"},
 		{"crash", []string{"--compliance", engine, "--mode", "crash"}, 1, "go depth"},
 		{"missing argument", []string{"--compliance"}, 1, "arguments"},
 		{"missing executable", []string{"--compliance", filepath.Join(dir, "absent")}, 1, "start"},
