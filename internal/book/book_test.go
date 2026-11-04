@@ -219,3 +219,86 @@ func TestTruncatedFile(t *testing.T) {
 	}
 	defer b.Close()
 }
+
+func TestSelectWeighted(t *testing.T) {
+	entries := []Entry{
+		{Move: encMove("e2", "e4", 0), Weight: 1},
+		{Move: encMove("e1", "h1", 0), Weight: 2},
+		{Move: encMove("e7", "e8", 4), Weight: 3},
+		{Move: encMove("a2", "a3", 0), Weight: 0},
+	}
+	before := append([]Entry(nil), entries...)
+	counts := map[uint16]int{}
+	for draw := uint64(0); draw < 6; draw++ {
+		got, err := Select(entries, func(n uint64) uint64 {
+			if n != 6 {
+				t.Fatalf("total = %d, want 6", n)
+			}
+			return draw
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		counts[got.Move]++
+	}
+	for _, e := range entries {
+		if counts[e.Move] != int(e.Weight) {
+			t.Errorf("%s count = %d, want %d", e.UCIMove(), counts[e.Move], e.Weight)
+		}
+	}
+	if !reflect.DeepEqual(entries, before) {
+		t.Fatal("Select changed entries")
+	}
+	for _, tc := range []struct {
+		draw uint64
+		want string
+	}{{1, "e1g1"}, {3, "e7e8q"}} {
+		got, err := Select(entries, func(uint64) uint64 { return tc.draw })
+		if err != nil || got.UCIMove() != tc.want {
+			t.Fatalf("draw %d: %v, %v", tc.draw, got, err)
+		}
+	}
+}
+
+func TestSelectWideAndErrors(t *testing.T) {
+	entries := []Entry{{Move: encMove("a2", "a3", 0), Weight: math.MaxUint16}, {Move: encMove("b2", "b3", 0), Weight: math.MaxUint16}}
+	counts := [2]int{}
+	for d := uint64(0); d < 2*math.MaxUint16; d++ {
+		got, err := Select(entries, func(n uint64) uint64 {
+			if n != 2*math.MaxUint16 {
+				t.Fatalf("total = %d", n)
+			}
+			return d
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Move == entries[0].Move {
+			counts[0]++
+		} else if got.Move == entries[1].Move {
+			counts[1]++
+		} else {
+			t.Fatalf("unexpected entry: %+v", got)
+		}
+	}
+	if counts != [2]int{math.MaxUint16, math.MaxUint16} {
+		t.Fatalf("counts = %v", counts)
+	}
+	b := writeBook(t, nil)
+	for _, empty := range [][]Entry{nil, b.Lookup(keyLow), {{Move: entries[0].Move}}} {
+		if _, err := Select(empty, func(uint64) uint64 { t.Fatal("draw called for empty weights"); return 0 }); err == nil {
+			t.Error("expected empty weights error")
+		}
+	}
+	if _, err := Select(entries, nil); err == nil {
+		t.Error("expected nil draw error")
+	}
+	if _, err := Select(entries, func(n uint64) uint64 { return n }); err == nil {
+		t.Error("expected out-of-range draw error")
+	}
+	for _, move := range []uint16{0x8001, 0x5001, encMove("a1", "a1", 0), encMove("e1", "h1", 4)} {
+		if _, err := Select([]Entry{{Move: move, Weight: 1}}, func(uint64) uint64 { return 0 }); err == nil {
+			t.Errorf("accepted invalid encoding %#x", move)
+		}
+	}
+}

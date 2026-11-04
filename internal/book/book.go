@@ -202,3 +202,42 @@ func decodeEntry(raw []byte) Entry {
 		Learn:  binary.BigEndian.Uint32(raw[12:16]),
 	}
 }
+
+// Select chooses an entry in proportion to its weight. draw must return a
+// uniformly distributed integer in [0, n); it is called exactly once when
+// the total weight is positive. Empty or all-zero entries return an error.
+// The selected encoding is checked for malformed bits; legality in a position
+// (including promotion and castling rights) remains the caller's responsibility.
+// Entries and their order are not changed.
+func Select(entries []Entry, draw func(n uint64) uint64) (Entry, error) {
+	var total uint64
+	for _, e := range entries {
+		if ^uint64(0)-total < uint64(e.Weight) {
+			return Entry{}, fmt.Errorf("book: total weight overflows uint64")
+		}
+		total += uint64(e.Weight)
+	}
+	if total == 0 {
+		return Entry{}, fmt.Errorf("book: no positive-weight entries")
+	}
+	if draw == nil {
+		return Entry{}, fmt.Errorf("book: nil draw function")
+	}
+	r := draw(total)
+	if r >= total {
+		return Entry{}, fmt.Errorf("book: draw %d outside [0, %d)", r, total)
+	}
+	for _, e := range entries {
+		if r < uint64(e.Weight) {
+			from, to := (e.Move>>6)&63, e.Move&63
+			promo := (e.Move >> 12) & 7
+			castle := (from == sqE1 && (to == sqA1 || to == sqH1)) || (from == sqE8 && (to == sqA8 || to == sqH8))
+			if e.Move&0x8000 != 0 || promo > promoQueen || from == to || (castle && promo != 0) {
+				return Entry{}, fmt.Errorf("book: invalid move encoding %#04x", e.Move)
+			}
+			return e, nil
+		}
+		r -= uint64(e.Weight)
+	}
+	panic("book: unreachable selection")
+}
