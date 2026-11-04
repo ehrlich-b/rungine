@@ -347,6 +347,12 @@ func (a *Arbiter) Run(ctx context.Context) (*Result, error) {
 			a.cfg.OnMove(rec, a.game.FEN())
 		}
 
+		// A legal terminal move takes precedence over score adjudication
+		// and any subsequent engine failure. No further position is needed.
+		if a.game.Outcome() != chess.Ongoing {
+			break
+		}
+
 		if outcome, reason, loser, ok := a.checkAdjudication(rec); ok {
 			switch outcome {
 			case chess.Drawn:

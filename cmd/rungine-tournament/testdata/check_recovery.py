@@ -100,6 +100,25 @@ def main(mode):
             check(sum(r['mode'] == fault for r in processes['starts']) == 1, f'{fault}: fault not exercised exactly once')
         check(len(processes['starts']) == 29, 'engines were not restarted per game (isready forfeits before black starts)')
         report = {'passed': True, 'cases': results, 'process_groups': processes}
+    elif mode == 'terminal':
+        white, black = launcher('white'), launcher('black', 'terminal')
+        state, pgn = work / 'state.json', work / 'terminal.pgn'
+        invoke(['--engine', 'White=' + str(white), '--engine', 'Black=' + str(black),
+                '--games', '1', '--tc', 'depth=1', '--state', str(state), '--output', str(pgn)], 'terminal')
+        records = games(pgn)
+        check(len(records) == 1 and records[0]['Result'] == '0-1' and records[0]['Termination'] == 'checkmate',
+              f'closed input overwrote checkmate: {records}')
+        checkpoint = json.loads(state.read_text())
+        before = pgn.read_text()
+        invoke(['--state', str(state), '--resume'], 'terminal-resume')
+        check(pgn.read_text() == before and json.loads(state.read_text()) == checkpoint,
+              'resume changed the terminal game')
+        (EVIDENCE / 'terminal.pgn').write_text(before)
+        (EVIDENCE / 'terminal-state.json').write_text(state.read_text())
+        report = {'passed': True, 'games': records, 'resume_unchanged': True,
+                  'process_groups': groups_gone(work / 'processes.jsonl')}
+        check(sum(r['mode'] == 'terminal' for r in report['process_groups']['starts']) == 1,
+              'terminal input closure not exercised exactly once')
     elif mode == 'resume':
         engines = [launcher('engine-' + name, delay='5ms') for name in ['A', 'B', 'C']]
         common = ['--format', 'round-robin', '--games', '5', '--seed', '1104', '--tc', 'depth=1', '--concurrency', '2']

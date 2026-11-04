@@ -70,6 +70,14 @@ func main() {
 				}
 			}
 			if ply < len(moves) {
+				if mode == "terminal" && ply == len(moves)-1 {
+					// Close input before publishing mate so a further position
+					// write would fail, while stdout still delivers the move.
+					os.Stdin.Close()
+					fmt.Println("bestmove", moves[ply])
+					time.Sleep(100 * time.Millisecond)
+					return
+				}
 				fmt.Println("bestmove", moves[ply])
 			} else {
 				fmt.Println("bestmove 0000")

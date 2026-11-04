@@ -152,6 +152,64 @@ func TestArbiterFoolsMate(t *testing.T) {
 	}
 }
 
+func TestArbiterTerminalBeforeBroadcast(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		fen     string
+		white   []string
+		black   []string
+		outcome chess.Outcome
+		reason  chess.Reason
+	}{
+		{"black checkmate", "", []string{"f2f3", "g2g4"}, []string{"e7e5", "d8h4"}, chess.BlackWins, chess.ReasonCheckmate},
+		{"white checkmate", "", []string{"e2e4", "f1c4", "d1h5", "h5f7"}, []string{"e7e5", "b8c6", "g8f6"}, chess.WhiteWins, chess.ReasonCheckmate},
+		{"stalemate", "k7/8/1QK5/8/8/8/8/8 w - - 0 1", []string{"b6c7"}, nil, chess.Drawn, chess.ReasonStalemate},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			white, black := newScripted(tc.white), newScripted(tc.black)
+			plies := len(tc.white) + len(tc.black)
+			arb, err := New(Config{
+				White: white, Black: black, WhiteName: "W", BlackName: "B",
+				StartFEN: tc.fen, TimeControl: TimeControl{FixedDepth: 1},
+				OnMove: func(rec MoveRecord, _ string) {
+					if rec.Ply == plies {
+						// The winner may close its input once the game ends.
+						if tc.outcome == chess.BlackWins {
+							black.setPosErr = errors.New("closed input")
+						} else {
+							white.setPosErr = errors.New("closed input")
+						}
+					}
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := arb.Run(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Outcome != tc.outcome || res.Reason != tc.reason || res.Loser != "" || res.Cause != nil {
+				t.Fatalf("natural result overwritten: %+v", res)
+			}
+			if res.PlyCount != plies || len(res.Moves) != plies {
+				t.Fatalf("terminal move missing: %+v", res)
+			}
+			for _, peer := range []*scripted{white, black} {
+				if len(peer.positions) != plies {
+					t.Errorf("position writes = %d, want %d (no terminal broadcast)", len(peer.positions), plies)
+				}
+			}
+			pgn := arb.AnnotatedPGN(res)
+			for _, tag := range []string{`[Result "` + string(tc.outcome) + `"]`, `[Termination "` + string(tc.reason) + `"]`} {
+				if !strings.Contains(pgn, tag) {
+					t.Errorf("PGN missing %s:\n%s", tag, pgn)
+				}
+			}
+		})
+	}
+}
+
 func TestArbiterIllegalMoveForfeit(t *testing.T) {
 	white := newScripted([]string{"e2e5"}) // illegal — pawn jumps to wrong square
 	black := newScripted(nil)
