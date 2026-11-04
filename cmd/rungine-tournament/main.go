@@ -118,6 +118,7 @@ func run() error {
 		DrawMoves:   *drawMoves,
 		DrawMinPly:  *drawMinPly,
 		OnGameComplete: func(o tournament.GameOutcome) {
+			defer releaseCompletedDetails(o)
 			label := fmt.Sprintf("[%d r%s]", o.Pairing.GameNumber, o.Pairing.Round)
 			if o.Err != nil {
 				fmt.Fprintf(os.Stderr, "%s %s vs %s: error %v\n",
