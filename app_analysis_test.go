@@ -1,6 +1,57 @@
 package main
 
-import "testing"
+import (
+	"errors"
+	"fmt"
+	"reflect"
+	"testing"
+
+	"rungine/internal/fen"
+)
+
+func TestAnalysisRejectsMalformedFEN(t *testing.T) {
+	const prefix = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - "
+	cases := []struct {
+		clocks string
+		want   error
+	}{
+		{"-0 1", fen.ErrInvalidHalfmove},
+		{"+1 1", fen.ErrInvalidHalfmove},
+		{"0 +1", fen.ErrInvalidFullmove},
+	}
+	a := &App{}
+	for _, tc := range cases {
+		t.Run(tc.clocks, func(t *testing.T) {
+			input := prefix + tc.clocks
+			position, err := a.GetAnalysisPosition(input, nil)
+			if !errors.Is(err, tc.want) || !reflect.DeepEqual(position, AnalysisMoveResult{}) {
+				t.Errorf("GetAnalysisPosition = %+v, %v; want zero result, %v", position, err, tc.want)
+			}
+			position, err = a.ApplyAnalysisMove(input, nil, "e2e4")
+			if !errors.Is(err, tc.want) || !reflect.DeepEqual(position, AnalysisMoveResult{}) {
+				t.Errorf("ApplyAnalysisMove = %+v, %v; want zero result, %v", position, err, tc.want)
+			}
+			imported, err := a.ImportAnalysisPGN(fmt.Sprintf("[SetUp \"1\"]\n[FEN %q]\n\n1. e4 *", input))
+			if !errors.Is(err, tc.want) || !reflect.DeepEqual(imported, AnalysisImportResult{}) {
+				t.Errorf("ImportAnalysisPGN = %+v, %v; want zero result, %v", imported, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestAnalysisPreservesUnreachableFEN(t *testing.T) {
+	a := &App{}
+	// A missing king and a pawn on the first rank are useful analysis inputs.
+	const input = "7k/8/8/8/8/8/8/P7 b Kq e3 42 7"
+	position, err := a.GetAnalysisPosition(input, nil)
+	if err != nil || position.FEN != input {
+		t.Fatalf("GetAnalysisPosition = %+v, %v; want FEN %q", position, err, input)
+	}
+	imported, err := a.ImportAnalysisPGN(fmt.Sprintf("[SetUp \"1\"]\n[FEN %q]\n\n*", input))
+	if err != nil || imported.RootFEN != input || len(imported.Nodes) != 0 {
+		t.Fatalf("ImportAnalysisPGN = %+v, %v; want root %q and no moves", imported, err, input)
+	}
+}
 
 func TestAnalysisMoveAndLegalMoves(t *testing.T) {
 	a := &App{}

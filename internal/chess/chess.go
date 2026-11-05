@@ -10,6 +10,8 @@ import (
 	"fmt"
 
 	notchess "github.com/notnil/chess"
+
+	"rungine/internal/fen"
 )
 
 // Outcome is the high-level game result.
@@ -26,16 +28,16 @@ const (
 type Reason string
 
 const (
-	ReasonInProgress      Reason = ""
-	ReasonCheckmate       Reason = "checkmate"
-	ReasonStalemate       Reason = "stalemate"
-	ReasonInsufficient    Reason = "insufficient material"
-	ReasonFiftyMove       Reason = "fifty-move rule"
-	ReasonThreefold       Reason = "threefold repetition"
-	ReasonResignation     Reason = "resignation"
-	ReasonIllegalMove     Reason = "illegal move"
-	ReasonTimeForfeit     Reason = "time forfeit"
-	ReasonAdjudication    Reason = "adjudication"
+	ReasonInProgress   Reason = ""
+	ReasonCheckmate    Reason = "checkmate"
+	ReasonStalemate    Reason = "stalemate"
+	ReasonInsufficient Reason = "insufficient material"
+	ReasonFiftyMove    Reason = "fifty-move rule"
+	ReasonThreefold    Reason = "threefold repetition"
+	ReasonResignation  Reason = "resignation"
+	ReasonIllegalMove  Reason = "illegal move"
+	ReasonTimeForfeit  Reason = "time forfeit"
+	ReasonAdjudication Reason = "adjudication"
 )
 
 // Side is "w" or "b".
@@ -57,9 +59,13 @@ func NewGame() *Game {
 	return &Game{inner: notchess.NewGame()}
 }
 
-// FromFEN returns a new game starting at the given FEN.
-func FromFEN(fen string) (*Game, error) {
-	opt, err := notchess.FEN(fen)
+// FromFEN returns a new game starting at the given FEN after validating its
+// syntax. Syntax validation does not require a reachable chess position.
+func FromFEN(text string) (*Game, error) {
+	if _, err := fen.Parse(text); err != nil {
+		return nil, fmt.Errorf("chess: parse FEN: %w", err)
+	}
+	opt, err := notchess.FEN(text)
 	if err != nil {
 		return nil, fmt.Errorf("chess: parse FEN: %w", err)
 	}
