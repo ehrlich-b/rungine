@@ -40,6 +40,54 @@ Listen for `rungine-position` events; `event.detail` contains `{ ply, fen }`.
 Text in PGNs is rendered as text, never HTML. Fetch and parse errors appear
 inline. There are no dialogs, autoplay on load, cookies or local storage.
 
+For callable commands, copy the separate ESM asset `../embed/controller.js`:
+
+```html
+<rungine-viewer id="game"></rungine-viewer>
+<script type="module">
+  import { createViewer } from './controller.js';
+  const viewer = createViewer(document.querySelector('#game'), { instanceId: 'game' });
+  const ready = await viewer.ready;
+  viewer.on('position', event => console.log(event.ply, event.fen));
+  // envelope is a version 1 GameEnvelope, including the SHA-256 of its PGN.
+  // await viewer.load(envelope);
+  // await viewer.seek({ ply: 12 });
+  // viewer.play(); viewer.pause(); viewer.snapshot(); viewer.destroy();
+</script>
+```
+
+The module registers the element itself and can also attach to an element
+registered by the classic script. Attach once to a connected element. Types
+are exported by `../embed/controller.ts`, including `GameEnvelope`,
+`ViewerController`, command results, snapshots and the event map. `ready`
+reports protocol version 1 and the supported capabilities. The current viewer
+has no orientation API: `setOrientation('black')` returns `unsupported`, the
+initial `orientation` option has no effect, and readiness omits `orientation`.
+An inherited `element.setOrientation` API is used when present.
+
+`load` and `seek` always resolve to `{ status: 'ok' | 'error' | 'superseded',
+snapshot }`; errors add `code` and `message`. A load validates envelope metadata,
+the exact PGN byte hash and the existing PGN parser before replacing the game.
+Invalid loads preserve the current game, cursor and playback. New loads, legacy
+source changes, disconnects and destruction supersede pending loads. New seeks
+and loads supersede pending seeks. Ply is an integer from zero through the
+main-line length, including a custom FEN start at zero. Seeking pauses playback.
+`play` and `pause` return command results synchronously.
+
+Every snapshot and `ready`, `position`, `load`, `destroy` event carries
+`instanceId`, `loadId`, `runId`, `gameId`, `ply`, `fen` and `playing`.
+`loadId` identifies the last accepted controller load; legacy sources use zero
+and have null game/run identities unless admitted as a pack. The promise
+correlates a superseded request; its snapshot describes the current game.
+`on(type, listener)` returns an unsubscribe function. Destruction stops playback,
+unmounts the view, removes subscriptions and makes that controller inert;
+its final snapshot remains readable. A new controller may attach afterward.
+Explicit controller/pack loads take precedence until the next legacy source
+change; legacy `src` still takes precedence over property, attribute and inline PGN.
+The classic script preserves its existing isolated global scope and event.
+
+Build the ESM asset with `npm run build:controller --prefix frontend`.
+
 Build from the repository root:
 
 ```sh

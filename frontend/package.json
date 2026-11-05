@@ -11,6 +11,7 @@
     "test:e2e": "playwright test",
     "test:e2e:install": "playwright install chromium",
     "build:viewer": "vite build --config vite.viewer.config.ts",
+    "build:controller": "vite build --config vite.viewer.config.ts --mode controller",
     "build:engine": "nice -n 10 bash ../scripts/build-ngn.sh",
     "prebuild": "npm run build:engine"
   },

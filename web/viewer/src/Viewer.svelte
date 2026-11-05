@@ -9,7 +9,8 @@
   import { parseGame } from './pgn';
   import type { EngineLine } from '../../../frontend/src/lib/engineInfo';
   import type { ViewerSource } from './index';
-  let { source, host, seek, line, preview }: { preview: Writable<boolean>; source: Writable<ViewerSource>; host: HTMLElement; seek: Writable<{ ply: number }>; line: Writable<(EngineLine & { fen: string }) | null> } = $props();
+  import type { GameEnvelope } from '../../embed/protocol';
+  let { source, host, seekRequest, line, changed, preview }: { source: Writable<ViewerSource>; host: HTMLElement; seekRequest: Writable<{ ply: number }>; line: Writable<(EngineLine & { fen: string }) | null>; changed: () => void; preview: Writable<boolean> } = $props();
   let game = $state<ReturnType<typeof parseGame> | null>(null);
   let error = $state('');
   let loading = $state(false);
@@ -93,7 +94,7 @@
     return { destroy() { observer.disconnect(); cancelAnimationFrame(frame); } };
   }
   $effect(() => {
-    const { pgn, src, admitted } = $source;
+    const { pgn, src, admitted, controlled } = $source;
     const abort = new AbortController();
     untrack(() => { playing = false; game = null; error = ''; ply = 0; loading = !!src; });
     const load = (text: string) => {
@@ -102,7 +103,8 @@
       catch { error = 'Unable to read this PGN. Check the moves and try again.'; }
       loading = false;
     };
-    if (admitted) { game = admitted.game; loading = false; }
+    if (controlled) { game = controlled.game; loading = false; }
+    else if (admitted) { game = admitted.game; loading = false; }
     else if (src) fetch(src, { signal: abort.signal }).then(response => {
       if (!response.ok) throw new Error(String(response.status));
       return response.text();
@@ -111,9 +113,29 @@
     return () => abort.abort();
   });
   $effect(() => {
-    const request = $seek;
+    const request = $seekRequest;
     if (game) untrack(() => go(request.ply));
   });
+    void ply; void fen; void playing; void $source;
+    untrack(changed);
+  });
+  // The controller operates on these same reactive values as the UI controls.
+  export function position() { return { ply, fen, playing }; }
+  export function loadEnvelope(envelope: GameEnvelope, loadId: number) {
+    const parsed = parseGame(envelope.pgn);
+    source.set({ pgn: envelope.pgn, src: '', controlled: { envelope, loadId, game: parsed } });
+  }
+  export function seek(next: number) {
+    if (!game) throw new TypeError('No game loaded');
+    if (!Number.isSafeInteger(next) || next < 0 || next > game.history.length) throw new RangeError('Ply is outside the main line');
+    go(next);
+  }
+  export function play() {
+    if (!game) throw new TypeError('No game loaded');
+    if (ply === game.history.length) ply = 0;
+    playing = game.history.length > 0;
+  }
+  export function pause() { playing = false; }
   $effect(() => {
     if (!playing || !game) return;
     const timer = setInterval(() => {
@@ -148,7 +170,7 @@
   }
 </script>
 
-<div class="viewer" class:annotated={!!game?.scores.some(Boolean) || !!game?.clocks.some(c => c.w || c.b)} data-fen={fen} data-ply={ply} data-analysis-fen={live ? fen : undefined} data-game-id={$source.admitted?.selected.gameId} data-run-id={$source.admitted?.selected.runId} role="group" aria-label="Chess game viewer">
+<div class="viewer" class:annotated={!!game?.scores.some(Boolean) || !!game?.clocks.some(c => c.w || c.b)} data-fen={fen} data-ply={ply} data-analysis-fen={live ? fen : undefined} data-game-id={($source.controlled?.envelope ?? $source.admitted?.selected)?.gameId} data-run-id={($source.controlled?.envelope ?? $source.admitted?.selected)?.runId} role="group" aria-label="Chess game viewer">
   {#if loading}<p role="status">Loading game…</p>
   {:else if error}<p role="alert">{error}</p>
   {:else if game && tab}
