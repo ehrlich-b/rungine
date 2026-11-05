@@ -32,10 +32,12 @@ for (const position of positions) test(`UCI worker bestmove: ${position.name}`, 
   await test.info().attach('uci-transcript', { body: lines.join('\n'), contentType: 'text/plain' });
 });
 
-test('UCI stop interrupts a deep search and can restart', async ({ page }) => {
+test('cooperative UCI stop retains the Wasm child and can restart', async ({ page }) => {
+  let wasmLoads = 0;
+  page.on('request', request => { if (request.url().endsWith('/engine/ngn.wasm')) wasmLoads++; });
   await page.goto('/#/analyze');
   const result = await page.evaluate(async () => {
-    const worker = new Worker('/engine/ngn-worker.js');
+    const worker = new Worker('/engine/ngn-worker.js?cooperative');
     const wait = (command: string, predicate: (line: string) => boolean) => new Promise<string>(resolve => {
       worker.onmessage = ({ data }) => { if (predicate(data)) resolve(data); };
       worker.postMessage(command);
@@ -54,6 +56,7 @@ test('UCI stop interrupts a deep search and can restart', async ({ page }) => {
   expect(result.elapsed).toBeLessThan(100);
   expect(result.stopped).toMatch(/^bestmove [a-h][1-8][a-h][1-8]/);
   expect(result.restarted).toBe('bestmove d1d8');
+  expect(wasmLoads).toBe(1); // Cooperative stop retained the initialized child.
   await test.info().attach('stop-timing', { body: JSON.stringify(result), contentType: 'application/json' });
 });
 

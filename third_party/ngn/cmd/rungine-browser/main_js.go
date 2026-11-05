@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 	"syscall/js"
 	"time"
 )
@@ -19,7 +20,20 @@ func main() {
 		panic(err)
 	}
 	js.Global().Set("ngnCommand", js.FuncOf(func(_ js.Value, args []js.Value) any {
-		if err := a.command(args[0].String()); err != nil {
+		command := args[0].String()
+		words := strings.Fields(command)
+		if cooperative && len(words) > 0 && words[0] == "go" {
+			// Return from the JS callback before searching. A sleeping goroutine
+			// can yield to browser messages; a blocked js.Func callback cannot.
+			go func() {
+				if err := a.command(command); err != nil {
+					a.emit("info string " + fmt.Sprint(err))
+					a.emit("bestmove 0000")
+				}
+			}()
+			return nil
+		}
+		if err := a.command(command); err != nil {
 			return fmt.Sprint(err)
 		}
 		return nil

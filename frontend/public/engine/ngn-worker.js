@@ -38,8 +38,8 @@ if (url.searchParams.has('compute')) {
   }
   let fallback = legalFallback(position);
   const options = new Map();
-  // Experimental mode measures the callback-yield tradeoff. Production uses
-  // bounded termination; see the documented throughput decision.
+  // Opt-in callback yields preserve the hash when cancellation reaches the
+  // child. Production terminates immediately after the measured NPS tradeoff.
   const cooperative = url.searchParams.has('cooperative');
   function stop(report = true) {
     const active = searching;
@@ -98,7 +98,7 @@ if (url.searchParams.has('compute')) {
         send(position); send(data); break;
       case 'stop':
         if (cooperative && ready && searching) {
-          child.postMessage('stop'); stopTimer = setTimeout(() => stop(), 70);
+          child.postMessage('stop'); stopTimer = setTimeout(() => stop(), 50);
         } else stop();
         break;
       case 'isready':

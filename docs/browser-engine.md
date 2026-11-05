@@ -93,8 +93,8 @@ stopping the search.
 
 One search engine, evaluator and transposition table survive completed searches
 and `position` commands. `ucinewgame` clears game-scoped hash/history without
-reloading the evaluator. Hash resize, evaluator changes, an explicit stop or
-replacing an unfinished search can invalidate the table. Options are replayed
+reloading the evaluator. Hash resize, evaluator changes, an explicit stop or replacing an unfinished
+search can invalidate the table. Options are replayed
 when a stopped worker is recreated. The position is submitted before every go.
 
 MultiPV=1 uses the upstream iterative search directly. Because the engine exposes
@@ -105,19 +105,28 @@ side's perspective, including mate distance. Only completed rounds are published
 with distinct moves, searched continuations and `multipv 1`, `2`, etc.; interrupted rounds retain the last
 complete result. This costs more than single-PV search, especially at large widths.
 
-The supervisor returns `bestmove` from the latest completed rank-one PV on stop
-and terminates the synchronous child immediately. Until the first PV completes,
-it keeps a legal move for the current position, including during initialization
-and after a previous completed search. The build bundles the existing chess.js
-rules as `chess-rules.js` for the supervisor; FEN and UCI move lists are applied
-before accepting a position. Only positions without legal moves return `0000`.
-The next go initializes a new child. The callback-yield experiment
-(`ngn-worker.js?cooperative`) sleeps 1 ms after each completed iteration, allowing
-`ngnStop` to request cancellation while keeping the engine. A 70 ms supervisor
-fallback bounds slow iterations. Eight paired 30,000-node trials, following two warmups per worker, measured a
-median paired throughput loss above the 2% allowance, so production
-keeps immediate termination. This experiment is reproducible with the command below;
-its measured timings and decision are written to `stop-decision.json`.
+The supervisor keeps the latest completed rank-one PV, or a legal move for the
+current position until that first PV completes. This includes initialization
+and searches after a previous completed search. The build bundles the existing
+chess.js rules as `chess-rules.js` for the supervisor; FEN and UCI move lists are
+applied before accepting a position. Only positions without legal moves return
+`0000`.
+
+Production stops terminate the synchronous child immediately and return the
+saved bestmove. The next go recreates the child and restores options.
+The opt-in experiment (`ngn-worker.js?cooperative`) returns from the JavaScript
+callback before running search in a Go goroutine; sleeping inside an active
+JavaScript callback would block browser messages. This goroutine sleeps 1 ms
+after each completed iteration, allowing `ngnStop` to request cancellation while
+preserving the engine and hash. A 50 ms timer terminates a child whose iteration
+cannot yield promptly. A browser test verifies that a cooperative stop and next
+go reuse the same Wasm child, without another Wasm fetch.
+Eight paired 30,000-node trials, after two warmups per worker, measured a median
+throughput loss of 5.04%, above the 2% allowance, so production keeps immediate
+termination. The `stop` fragment below records both modes, their cancellation
+and restart timings, and a fresh throughput recommendation in
+`stop-decision.json`; measurements may recommend either policy rather than
+asserting a predetermined winner.
 
 The UI discards all messages from an obsolete session, clears its score and arrow
 immediately, and allows a new search while the old worker shuts down. Frontend chess rules and PGN replay use chess.js when the native
