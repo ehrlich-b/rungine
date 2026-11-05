@@ -8,12 +8,26 @@ import json
 import re
 import subprocess
 
+DNS_NAME = r"(?:[A-Za-z0-9_-]+\.)+[A-Za-z]{2,}"
+
 PATTERNS = {
     "private_key": re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----"),
     "credential": re.compile(r"(?i)\b(?:api[_-]?key|access[_-]?token|secret[_-]?key|password)\b\s*[:=]\s*['\"]?[A-Za-z0-9_./+\-=]{8,}"),
     "token": re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16})\b"),
-    "personal_path": re.compile(r"(?:/home/|/Users/|[A-Za-z]:\\\\Users\\\\)[A-Za-z0-9._-]+(?:[/\\\\][A-Za-z0-9._-]+)*"),
-    "hostname": re.compile(r"(?i)\b(?:https?://|ssh://|git@)(?:[A-Za-z0-9_-]+\.)+[A-Za-z]{2,}(?::[0-9]+)?|\b(?:localhost|(?:[0-9]{1,3}\.){3}[0-9]{1,3})\b"),
+    # Accept both ordinary Windows separators and escaped paths in source text.
+    "personal_path": re.compile(r"(?:/home/|/Users/|[A-Za-z]:\\+Users\\+)[A-Za-z0-9._-]+(?:[/\\]+[A-Za-z0-9._-]+)*"),
+    # Private DNS names need no URL scheme. Also inspect arbitrary dotted
+    # names in quoted/configuration values without treating every code member
+    # access as a hostname. File-name false positives still need review.
+    "hostname": re.compile(rf"""
+        \b(?:https?://|ssh://|git@){DNS_NAME}(?::[0-9]+)?
+        | \b(?:[A-Za-z0-9_-]+\.)+
+          (?:internal|localdomain|local|lan|corp|home|intranet|test|invalid|example)
+          (?![A-Za-z0-9_.(-])
+        | (?<=["']){DNS_NAME}(?=[:/"'])
+        | (?<==){DNS_NAME}(?=[:/\s]|$)
+        | \b(?:localhost|(?:[0-9]{{1,3}}\.){{3}}[0-9]{{1,3}})\b
+    """, re.IGNORECASE | re.VERBOSE),
 }
 
 def git(*args):

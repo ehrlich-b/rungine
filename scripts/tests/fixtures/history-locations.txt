@@ -1,0 +1,9 @@
+posix=/home/fixture-person/private
+mac=/Users/fixture-person/private
+windows=C:\Users\fixture-person\private
+escaped_windows=C:\\Users\\fixture-person\\private
+url=https://public.example.org
+private-build.internal
+local=chess-workstation.local
+bare_public=public.example.org
+ipv4=127.0.0.1
