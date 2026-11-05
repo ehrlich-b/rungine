@@ -128,10 +128,37 @@ func open(dir string, cfg tournament.SchedulerConfig, resume bool) (*Feed, error
 		return nil, errors.New("live directory must be empty; use a new directory for each tournament")
 	}
 	f := &Feed{dir: dir, cfg: cfg, games: make(map[int]Summary)}
+	if resume && len(entries) != 0 {
+		data, err := os.ReadFile(filepath.Join(dir, "index.json"))
+		if err != nil {
+			return nil, fmt.Errorf("read live index: %w", err)
+		}
+		var index Index
+		if len(data) > maxJSONBytes || json.Unmarshal(data, &index) != nil || index.Version != 1 || index.Retained != RetainedGames || len(index.Games) > RetainedGames+cfg.Concurrency {
+			return nil, errors.New("invalid live index")
+		}
+		for _, game := range index.Games {
+			if game.ID <= 0 || f.games[game.ID].ID != 0 {
+				return nil, errors.New("invalid live game ID")
+			}
+			f.games[game.ID] = game
+			if game.State == "finished" || game.State == "error" {
+				f.completed = append(f.completed, game.ID)
+			}
+		}
+		f.sortCompleted()
+		return f, nil
+	}
 	if err := f.atomicJSON("index.json", Index{Version: 1, Games: []Summary{}, Retained: RetainedGames}); err != nil {
 		return nil, err
 	}
 	return f, nil
+}
+
+func (f *Feed) sortCompleted() {
+	sort.SliceStable(f.completed, func(i, j int) bool {
+		return f.games[f.completed[i]].UpdatedAt.Before(f.games[f.completed[j]].UpdatedAt)
+	})
 }
 
 func (f *Feed) Start(p tournament.Pairing) {

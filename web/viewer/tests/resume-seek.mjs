@@ -26,7 +26,7 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 const report = { checks: [], errors: [], dialogs: [], screenshots: [] };
 let browser;
 try {
-  browser = await chromium.launch({ headless: true, executablePath: '/work/cache/ms-playwright/chromium-1248/chrome-linux64/chrome', env: { ...process.env, TMPDIR: '/work/cache' }, args: ['--no-sandbox'] });
+  browser = await chromium.launch({ headless: true, env: { ...process.env, TMPDIR: '/work/cache' }, args: ['--no-sandbox'] });
   for (const asset of ['web/viewer/rungine-viewer.js', 'web/embed/controller.js']) {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     page.on('pageerror', error => report.errors.push(String(error)));

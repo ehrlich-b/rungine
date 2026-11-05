@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"rungine/internal/chess"
 	"rungine/internal/live"
@@ -262,5 +265,78 @@ func TestRecoveryRepairsFeedBeforeSkippingCompletedGame(t *testing.T) {
 	got := restored.run(context.Background(), sch, []tournament.Pairing{p})
 	if len(got) != 1 || got[0].PGN != o.PGN {
 		t.Fatalf("lost checkpointed result: %+v", got)
+	}
+}
+
+func TestRecoveryFullWindowCLI(t *testing.T) {
+	dir := t.TempDir()
+	runner := filepath.Join(dir, "tournament")
+	if out, err := exec.Command("go", "build", "-p", "2", "-o", runner, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v: %s", err, out)
+	}
+	feedDir := filepath.Join(dir, "live")
+	if err := os.Mkdir(feedDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	statePath := filepath.Join(dir, "state.json")
+	r, err := newRecovery(statePath, false, []string{"--engine=A=" + runner, "--engine=B=" + runner, "--games=65", "--pair-mode=false", "--max-plies=2", "--live-dir=" + feedDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := live.Index{Version: 1, Retained: live.RetainedGames}
+	writeJSON := func(name string, value any) {
+		t.Helper()
+		data, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(feedDir, name), data, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The final index write failed: game 65 has a completed checkpoint and
+	// snapshot but has never appeared in the index's full retention window.
+	for id := 1; id <= live.RetainedGames+1; id++ {
+		pairing := tournament.Pairing{GameNumber: id, White: tournament.EngineSpec{Name: "A"}, Black: tournament.EngineSpec{Name: "B"}}
+		result := &tournament.Result{Outcome: chess.Drawn, Moves: []tournament.MoveRecord{{Ply: 1, Side: chess.White, SAN: "e4", UCI: "e2e4"}, {Ply: 2, Side: chess.Black, SAN: "e5", UCI: "e7e5"}}}
+		pgn := tournament.RenderPGN(tournament.Config{WhiteName: "A", BlackName: "B"}, result)
+		r.state.Completed[id] = savedGame{Pairing: pairing, Outcome: chess.Drawn, PGN: pgn}
+		at := time.Unix(int64(id), 0)
+		writeJSON(fmt.Sprintf("game-%d.json", id), live.Game{ID: id, White: "A", Black: "B", State: "finished", Result: "1/2-1/2", PGN: pgn, Moves: result.Moves, UpdatedAt: at})
+		if id <= live.RetainedGames {
+			index.Games = append(index.Games, live.Summary{ID: id, White: "A", Black: "B", State: "finished", Result: "1/2-1/2", Plies: 2, UpdatedAt: at})
+		}
+	}
+	writeJSON("index.json", index)
+	if err := r.save(); err != nil {
+		t.Fatal(err)
+	}
+	snapshotPath := filepath.Join(feedDir, "game-65.json")
+	before, err := os.ReadFile(snapshotPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		out, err := exec.CommandContext(ctx, runner, "--state", statePath, "--resume").CombinedOutput()
+		cancel()
+		if err != nil {
+			t.Fatalf("resume %d: %v: %s", attempt, err, out)
+		}
+		data, err := os.ReadFile(filepath.Join(feedDir, "index.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(data, &index); err != nil {
+			t.Fatal(err)
+		}
+		if len(index.Games) != live.RetainedGames || index.Games[0].ID != 2 || index.Games[len(index.Games)-1].ID != 65 {
+			t.Fatalf("resume %d: unpublished completion not discoverable: %+v", attempt, index.Games)
+		}
+		after, err := os.ReadFile(snapshotPath)
+		if err != nil || string(before) != string(after) {
+			t.Fatalf("resume %d changed final snapshot: %v", attempt, err)
+		}
+		t.Logf("CLI resume %d: exit 0, 64 indexed games (2..65), final snapshot unchanged; CLI binary used as engine was never started", attempt+1)
 	}
 }

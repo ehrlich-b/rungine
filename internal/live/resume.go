@@ -25,15 +25,43 @@ func (f *Feed) reconcile(completed []tournament.GameOutcome) error {
 	// finish checkpointed games whose indexed snapshots are still running.
 	sort.Slice(completed, func(i, j int) bool { return completed[i].Pairing.GameNumber < completed[j].Pairing.GameNumber })
 	var terminal, pending, missing []tournament.GameOutcome
+	pendingAt := make(map[int]time.Time)
+	recoveryAt := time.Now()
+	queuePending := func(outcome tournament.GameOutcome, snapshot Game) {
+		pending = append(pending, outcome)
+		at := recoveryAt
+		if snapshot.State == "finished" || snapshot.State == "error" {
+			at = snapshot.UpdatedAt
+		}
+		pendingAt[outcome.Pairing.GameNumber] = at
+	}
 	for _, outcome := range completed {
 		summary := f.games[outcome.Pairing.GameNumber]
 		switch {
 		case summary.ID == 0:
-			missing = append(missing, outcome)
+			// An unindexed snapshot may be a final write whose index update
+			// failed, rather than an evicted checkpoint. Evicted terminal
+			// files can also survive a crash before cleanup; their timestamps
+			// precede the oldest completion still retained in the index.
+			var snapshot Game
+			data, err := os.ReadFile(filepath.Join(f.dir, fmt.Sprintf("game-%d.json", outcome.Pairing.GameNumber)))
+			if err == nil && json.Unmarshal(data, &snapshot) == nil && snapshot.ID == outcome.Pairing.GameNumber {
+				if (snapshot.State == "finished" || snapshot.State == "error") && len(f.completed) > 0 && snapshot.UpdatedAt.Before(f.games[f.completed[0]].UpdatedAt) {
+					continue
+				}
+				queuePending(outcome, snapshot)
+			} else {
+				missing = append(missing, outcome)
+			}
 		case summary.State == "finished" || summary.State == "error":
 			terminal = append(terminal, outcome)
 		default:
-			pending = append(pending, outcome)
+			var snapshot Game
+			data, err := os.ReadFile(filepath.Join(f.dir, fmt.Sprintf("game-%d.json", outcome.Pairing.GameNumber)))
+			if err != nil || json.Unmarshal(data, &snapshot) != nil || snapshot.ID != outcome.Pairing.GameNumber {
+				snapshot = Game{}
+			}
+			queuePending(outcome, snapshot)
 		}
 	}
 	// Legacy checkpoints have no completion order for games absent from the
@@ -43,6 +71,11 @@ func (f *Feed) reconcile(completed []tournament.GameOutcome) error {
 	if len(missing) > slots {
 		missing = missing[len(missing)-slots:]
 	}
+	// Apply unpublished completions in timestamp order, so a later repair
+	// cannot reinsert an older game that has fallen outside the new window.
+	sort.SliceStable(pending, func(i, j int) bool {
+		return pendingAt[pending[i].Pairing.GameNumber].Before(pendingAt[pending[j].Pairing.GameNumber])
+	})
 	completed = append(terminal, append(missing, pending...)...)
 	for i, outcome := range completed {
 		id := outcome.Pairing.GameNumber
@@ -56,21 +89,22 @@ func (f *Feed) reconcile(completed []tournament.GameOutcome) error {
 			if summary.State == retained.State && summary.Result == retained.Result && summary.Plies == len(retained.Moves) {
 				continue
 			}
-			if err := f.publish(retained, final); err != nil {
+		} else {
+			g, err := f.checkpointGame(outcome)
+			if err != nil {
 				return fmt.Errorf("restore live game %d: %w", id, err)
 			}
-			continue
+			if !final {
+				g.UpdatedAt = f.games[id].UpdatedAt
+			}
+			retained = g
 		}
-		g, err := f.checkpointGame(outcome)
-		if err != nil {
+		if err := f.publish(retained, final); err != nil {
 			return fmt.Errorf("restore live game %d: %w", id, err)
 		}
-		if !final {
-			g.UpdatedAt = f.games[id].UpdatedAt
-		}
-		if err := f.publish(g, final); err != nil {
-			return fmt.Errorf("restore live game %d: %w", id, err)
-		}
+		// Recovered snapshots may have completed out of game-number order.
+		// Keep later repairs and subsequent games evicting the oldest first.
+		f.sortCompleted()
 	}
 	return nil
 }

@@ -145,3 +145,149 @@ func TestResumeRepairPreservesOldestCompletion(t *testing.T) {
 		t.Fatal("repair changed eviction order")
 	}
 }
+
+// A final snapshot can reach disk before its index update, even if the game
+// finished before the first periodic publication. Keep that game discoverable.
+func TestResumeFullWindowAfterFinalIndexWriteFailure(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission failure injection requires an unprivileged user")
+	}
+	for _, failedID := range []int{1, RetainedGames + 1} {
+		t.Run(fmt.Sprintf("game-%d", failedID), func(t *testing.T) {
+			f := testFeed(t, 2)
+			var outcomes []tournament.GameOutcome
+			outcomeFor := func(id int) tournament.GameOutcome {
+				result := &tournament.Result{Outcome: chess.Drawn}
+				return tournament.GameOutcome{Pairing: pairing(id), Result: result, PGN: tournament.RenderPGN(tournament.Config{}, result)}
+			}
+			// Leave an old snapshot behind as if the process crashed after retiring
+			// it from the index, but before its file was removed.
+			evicted := Game{ID: 100, State: "finished", Result: "1/2-1/2", UpdatedAt: time.Unix(1, 0)}
+			evictedOutcome := outcomeFor(evicted.ID)
+			evicted.PGN = evictedOutcome.PGN
+			if err := f.atomicJSON("game-100.json", evicted); err != nil {
+				t.Fatal(err)
+			}
+			outcomes = append(outcomes, evictedOutcome)
+			oldestID := 0
+			for id := 1; id <= RetainedGames+1; id++ {
+				if id == failedID {
+					continue
+				}
+				if oldestID == 0 {
+					oldestID = id
+				}
+				o := outcomeFor(id)
+				outcomes = append(outcomes, o)
+				f.Start(o.Pairing)
+				f.Complete(o)
+			}
+			failed := outcomeFor(failedID)
+			outcomes = append(outcomes, failed)
+			snapshot := Game{ID: failedID, State: "finished", Result: "1/2-1/2", PGN: failed.PGN, UpdatedAt: time.Now(), WhiteClock: 123, BlackClock: 456}
+			// Stall publication after its snapshot write, then make only the index
+			// destination unavailable. Existing files remain in place throughout.
+			dir := f.dir
+			f.mu.Lock()
+			done := make(chan error, 1)
+			go func() { done <- f.publish(snapshot, true) }()
+			path := filepath.Join(dir, fmt.Sprintf("game-%d.json", failedID))
+			deadline := time.Now().Add(time.Second)
+			for {
+				if _, err := os.Stat(path); err == nil {
+					break
+				}
+				if time.Now().After(deadline) {
+					f.mu.Unlock()
+					t.Fatal("snapshot was not written")
+				}
+				time.Sleep(time.Millisecond)
+			}
+			if err := os.Chmod(dir, 0555); err != nil {
+				f.mu.Unlock()
+				t.Fatal(err)
+			}
+			f.mu.Unlock()
+			writeErr := <-done
+			if err := os.Chmod(dir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if writeErr == nil {
+				t.Fatal("expected final index write failure")
+			}
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for attempt := 0; attempt < 2; attempt++ {
+				resumed, err := Resume(dir, f.cfg, outcomes...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				data, err := os.ReadFile(filepath.Join(dir, "index.json"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var index Index
+				if err := json.Unmarshal(data, &index); err != nil {
+					t.Fatal(err)
+				}
+				if len(index.Games) != RetainedGames || resumed.games[failedID].State != "finished" || resumed.games[oldestID].ID != 0 || resumed.games[100].ID != 0 {
+					t.Fatalf("attempt %d: retained=%d recovered=%d oldest=%d evicted=%d", attempt, len(index.Games), resumed.games[failedID].ID, resumed.games[oldestID].ID, resumed.games[100].ID)
+				}
+				found := false
+				for _, summary := range index.Games {
+					if summary.ID == failedID {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatal("live viewer cannot discover final snapshot")
+				}
+				after, err := os.ReadFile(path)
+				if err != nil || string(before) != string(after) {
+					t.Fatalf("final snapshot details changed: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestResumeUnindexedCompletionsInTimestampOrder(t *testing.T) {
+	f := testFeed(t, 2)
+	start := time.Now().Add(-time.Hour)
+	var outcomes []tournament.GameOutcome
+	for id := 1; id <= RetainedGames+2; id++ {
+		result := &tournament.Result{Outcome: chess.Drawn}
+		o := tournament.GameOutcome{Pairing: pairing(id), Result: result, PGN: tournament.RenderPGN(tournament.Config{}, result)}
+		outcomes = append(outcomes, o)
+		g := Game{ID: id, State: "finished", Result: "1/2-1/2", PGN: o.PGN, UpdatedAt: start.Add(time.Duration(id) * time.Second)}
+		switch id {
+		case 65:
+			// These two snapshots never made it into the index. Game 66 finished
+			// just after game 1; game 65 finished last. Reverse game-number order.
+			g.UpdatedAt = start.Add(100 * time.Second)
+			if err := f.atomicJSON("game-65.json", g); err != nil {
+				t.Fatal(err)
+			}
+		case 66:
+			g.UpdatedAt = start.Add(1500 * time.Millisecond)
+			if err := f.atomicJSON("game-66.json", g); err != nil {
+				t.Fatal(err)
+			}
+		default:
+			if err := f.publish(g, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		resumed, err := Resume(f.dir, f.cfg, outcomes...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(resumed.games) != RetainedGames || resumed.games[1].ID != 0 || resumed.games[66].ID != 0 || resumed.games[2].ID != 2 || resumed.games[65].ID != 65 {
+			t.Fatalf("attempt %d: wrong completion window: %v", attempt, resumed.completed)
+		}
+	}
+}
