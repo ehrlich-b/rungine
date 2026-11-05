@@ -336,3 +336,33 @@ func TestBookMaterialCounts(t *testing.T) {
 		}
 	}
 }
+
+func TestBookCastlingAndPromotions(t *testing.T) {
+	for _, tc := range []struct{ name, position, reason string }{
+		{"missing rook", "4k2r/8/8/8/8/8/8/4K3 w K -", "castling right"},
+		{"missing king", "4k2r/8/8/8/8/8/8/3K3R w K -", "castling right"},
+		{"black missing rook", "4k3/8/8/8/8/8/8/4K3 b q -", "castling right"},
+		{"extra queen", "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNQQKBNR w KQkq -", "too many white promotions"},
+		{"black extra knight", "rnbqkbn1/pppppppp/8/8/8/n7/PPPPPPPP/RNBQKBNR b KQq -", "too many black promotions"},
+		{"valid promotion", "rnbqkbnr/pppppppp/8/8/8/Q7/1PPPPPPP/RNBQKBNR w KQkq -", ""},
+	} {
+		for _, format := range []string{"EPD", "PGN"} {
+			t.Run(tc.name+"/"+format, func(t *testing.T) {
+				var book []Opening
+				var err error
+				if format == "EPD" {
+					book, err = LoadOpeningsFromEPD(strings.NewReader("# book\n" + tc.position))
+				} else {
+					book, err = LoadOpeningsFromPGN(strings.NewReader("[Event \"Position\"]\n[FEN \""+tc.position+" 0 1\"]\n\n1. e4 *"), 1)
+				}
+				if tc.reason == "" {
+					if err != nil || len(book) != 1 {
+						t.Fatalf("book = %+v, error = %v", book, err)
+					}
+				} else if err == nil || !strings.Contains(err.Error(), "line 2") || !strings.Contains(err.Error(), tc.reason) || len(book) != 0 {
+					t.Fatalf("book = %+v, error = %v; want line 2 and %s", book, err, tc.reason)
+				}
+			})
+		}
+	}
+}

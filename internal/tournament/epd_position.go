@@ -17,8 +17,16 @@ func validateOpeningPosition(fen string) error {
 	kings := map[notchess.Color]notchess.Square{}
 	pawns := map[notchess.Color]int{}
 	pieces := map[notchess.Color]int{}
+	material := map[notchess.Color]map[notchess.PieceType]int{notchess.White: {}, notchess.Black: {}}
+	bishops := map[notchess.Color][2]int{}
 	for sq, piece := range board.SquareMap() {
 		pieces[piece.Color()]++
+		material[piece.Color()][piece.Type()]++
+		if piece.Type() == notchess.Bishop {
+			counts := bishops[piece.Color()]
+			counts[(int(sq.File())+int(sq.Rank()))%2]++
+			bishops[piece.Color()] = counts
+		}
 		switch piece.Type() {
 		case notchess.King:
 			if _, exists := kings[piece.Color()]; exists {
@@ -46,9 +54,30 @@ func validateOpeningPosition(fen string) error {
 		if pieces[side.color] > 16 {
 			return fmt.Errorf("opening position has more than sixteen %s pieces", side.name)
 		}
+		counts := material[side.color]
+		bc := bishops[side.color]
+		promotions := max(0, counts[notchess.Queen]-1) + max(0, counts[notchess.Rook]-2) + max(0, counts[notchess.Knight]-2) + max(0, bc[0]-1) + max(0, bc[1]-1)
+		if promotions > 8-pawns[side.color] {
+			return fmt.Errorf("opening position requires too many %s promotions", side.name)
+		}
 	}
 	if len(kings) != 2 {
 		return fmt.Errorf("opening position requires one king per side")
+	}
+	for _, right := range []struct {
+		color                  notchess.Color
+		side                   notchess.Side
+		kingSquare, rookSquare notchess.Square
+		king, rook             notchess.Piece
+	}{
+		{notchess.White, notchess.KingSide, notchess.E1, notchess.H1, notchess.WhiteKing, notchess.WhiteRook},
+		{notchess.White, notchess.QueenSide, notchess.E1, notchess.A1, notchess.WhiteKing, notchess.WhiteRook},
+		{notchess.Black, notchess.KingSide, notchess.E8, notchess.H8, notchess.BlackKing, notchess.BlackRook},
+		{notchess.Black, notchess.QueenSide, notchess.E8, notchess.A8, notchess.BlackKing, notchess.BlackRook},
+	} {
+		if pos.CastleRights().CanCastle(right.color, right.side) && (board.Piece(right.kingSquare) != right.king || board.Piece(right.rookSquare) != right.rook) {
+			return fmt.Errorf("opening position castling right requires king and rook on starting squares")
+		}
 	}
 	// The previous mover cannot have left its king attacked. This also
 	// rejects adjacent kings and simultaneous checks; the active king may
