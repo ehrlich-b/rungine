@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve, extname } from 'node:path';
 import { chromium } from '../frontend/node_modules/playwright/index.mjs';
-const root = resolve(import.meta.dirname, '../frontend/dist');
+const root = resolve(import.meta.dirname, '../frontend/dist/build');
 const server = createServer(async (req, res) => {
   try {
     const path = resolve(root, '.' + new URL(req.url, 'http://localhost').pathname);

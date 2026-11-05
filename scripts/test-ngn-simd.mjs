@@ -2,8 +2,11 @@
 // Differential integer tests independent of the default network and search.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import '../frontend/public/engine/ngn-simd.js';
 const memory = new WebAssembly.Memory({ initial: 4 });
-const { instance: { exports: k } } = await WebAssembly.instantiate(readFileSync(process.argv[2]), { env: { memory } });
+const { instance } = await WebAssembly.instantiate(readFileSync(process.argv[2]), { env: { memory } });
+const bridge = await createNGNSIMDBridge(); bridge.bind(instance.exports);
+const k = bridge.exports;
 let seed = 1234567;
 const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) | 0);
 let cases = 0;

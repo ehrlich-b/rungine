@@ -1,16 +1,19 @@
-The browser engine uses Go with `GOWASM=satconv,signext` and SIMD128 integer
+The browser engine uses Go with SIMD128 integer
 evaluation kernels. Building requires clang with a wasm32 target and wasm-ld,
 in addition to Go and the existing frontend dependencies. `CLANG` can select
 another clang executable. `npm run build --prefix frontend` builds both Wasm
 modules and includes them in the plain static site.
 
-The Go module exports its linear memory. A small synchronous JavaScript
-trampoline lets the SIMD module import that same memory after the Go instance
-is created. Rows stay in Go memory; no row copies, private allocator, shared
+The Go module exports its linear memory. A small Wasm function-table bridge
+lets the SIMD module import that same memory after the Go instance is created.
+JavaScript binds the table before starting Go; evaluation calls remain in Wasm.
+Rows stay in Go memory; no row copies, private allocator, shared
 memory, cross-origin isolation, or SIMD relaxation are required. Integer lanes
 retain modular arithmetic, and output products widen before summation. The
 portable kernels remain available by building without the `ngn_simd` tag.
 The source changes are recorded in `third_party/ngn/patches` and `SOURCE.json`.
+The feature-only `satconv,signext` trial remains reproducible below; production
+uses the default Go features because that trial did not show a repeatable gain.
 
 To reproduce a comparison, build the portable Go module, its feature-enabled
 variant, and the native engine, writing artifacts outside the checkout:

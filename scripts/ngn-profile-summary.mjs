@@ -8,8 +8,16 @@ const nodes = new Map(p.nodes.map(n => [n.id, n]));
 const own = new Map();
 for (let i = 0; i < p.samples.length; i++) own.set(p.samples[i], (own.get(p.samples[i]) || 0) + (p.timeDeltas[i] || 0));
 const total = [...own.values()].reduce((s, n) => s + n, 0);
-const functions = [...own].map(([id, micros]) => ({ name: nodes.get(id).callFrame.functionName,
-  url: nodes.get(id).callFrame.url, milliseconds: micros / 1000, percent: 100 * micros / total })).sort((x, y) => y.percent - x.percent);
+// V8 repeats the same function at each calling context; aggregate its self
+// time before ranking it, rather than obscuring hot functions in many rows.
+const grouped = new Map();
+for (const [id, micros] of own) {
+  const frame = nodes.get(id).callFrame, key = frame.url + '\n' + frame.functionName;
+  const value = grouped.get(key) || { name: frame.functionName, url: frame.url, milliseconds: 0, percent: 0 };
+  value.milliseconds += micros / 1000; value.percent += 100 * micros / total;
+  grouped.set(key, value);
+}
+const functions = [...grouped.values()].sort((x, y) => y.percent - x.percent);
 const categories = {};
 for (const f of functions) {
   const name = /ngnn|simd|dot16|dot32|update16|update32/i.test(f.name) ? 'evaluation vectors' :

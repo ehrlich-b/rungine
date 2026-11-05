@@ -29,7 +29,10 @@ case "$1" in
     node scripts/wasm-nps-summary.mjs "$out/nps-before.json" "$out/nps-after.json" "$out/nps-native.json" "$out/nps-features.json" "$out/performance-summary.json"
     if ! node -e 'process.exit(JSON.parse(require("fs").readFileSync(process.argv[1])).targetMet ? 0 : 1)' "$out/performance-summary.json"; then
       mkdir -p "$out/profile"
-      node scripts/wasm-nps.mjs --wasm "$scratch/ngn.wasm" --simd "$scratch/ngn-simd.wasm" --output "$out/nps-profile.json" --profile "$out/profile" --runs 1
+      # Keep the name section for useful sampled Go function names. This changes
+      # debug metadata only; the NPS comparison above uses the stripped build.
+      (cd third_party/ngn && GOOS=js GOARCH=wasm GOWASM= CGO_ENABLED=0 go build -p 2 -tags ngn_simd -trimpath -buildvcs=false -ldflags='-w' -o "$scratch/ngn-profile.wasm" ./cmd/rungine-browser)
+      node scripts/wasm-nps.mjs --wasm "$scratch/ngn-profile.wasm" --simd "$scratch/ngn-simd.wasm" --output "$out/nps-profile.json" --profile "$out/profile" --runs 1
       node scripts/ngn-profile-summary.mjs "$out/profile/ngn.cpuprofile" "$out/nps-before.json" "$out/nps-after.json" "$out/profile-summary.json"
     fi
     ;;
