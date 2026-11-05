@@ -48,14 +48,21 @@ const PALETTES: Record<Accent, AccentPalette> = {
 };
 
 function readTheme(): Theme {
-  const v = localStorage.getItem(THEME_KEY);
+  const v = readPreference(THEME_KEY);
   return v === 'light' ? 'light' : 'dark';
 }
 
 function readAccent(): Accent {
-  const v = localStorage.getItem(ACCENT_KEY);
+  const v = readPreference(ACCENT_KEY);
   if (v && v in PALETTES) return v as Accent;
   return 'green';
+}
+
+function readPreference(key: string): string | null {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+function savePreference(key: string, value: string) {
+  try { localStorage.setItem(key, value); } catch { /* Sandboxed pages keep preferences in memory. */ }
 }
 
 export const theme = writable<Theme>(readTheme());
@@ -71,13 +78,13 @@ function applyAccent(t: Theme, a: Accent) {
 
 export function setTheme(t: Theme) {
   document.documentElement.dataset.theme = t;
-  localStorage.setItem(THEME_KEY, t);
+  savePreference(THEME_KEY, t);
   theme.set(t);
   applyAccent(t, readAccent());
 }
 
 export function setAccent(a: Accent) {
-  localStorage.setItem(ACCENT_KEY, a);
+  savePreference(ACCENT_KEY, a);
   accent.set(a);
   applyAccent(readTheme(), a);
 }

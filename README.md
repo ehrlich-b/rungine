@@ -166,3 +166,16 @@ the draw streak. Zero moves disables either rule. Standings report W/D/L,
 points, score percentage and Elo difference against opponents played, with the
 same trinomial 95% interval and ±800 Elo cap as the Go scoring package. Results
 retain their original player names when the next tournament's roster is edited.
+
+The latest browser tournament is saved in IndexedDB as a versioned checkpoint:
+engine asset SHA-256s, players and options, clock and adjudication settings,
+openings, pairings, completed games and PGNs, and active pairing numbers. Reload
+restores completed results without starting engines. Choose **Resume tournament**
+to restart unfinished pairings from their openings, with fresh clocks; completed
+games are never replayed. Changed engine assets, unsupported versions and corrupt
+records refuse resume inline. **Start new tournament** replaces the saved run.
+
+If storage is blocked or full, play and PGN export still work, with an inline
+notice. A failed write leaves the last successful checkpoint intact, so reload
+may recover an older completed prefix. In an opaque sandbox no checkpoint is
+available; its assets must permit CORS, and local engines use blob workers.

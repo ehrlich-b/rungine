@@ -34,19 +34,19 @@ function id(prefix = 'analysis'): string {
 }
 
 function initial(): AnalysisWorkspace {
-  if (typeof localStorage !== 'undefined') {
-    try {
+  try {
+    if (typeof localStorage !== 'undefined') {
       const saved = JSON.parse(localStorage.getItem(KEY) ?? '') as AnalysisWorkspace;
       if (Array.isArray(saved.tabs) && saved.tabs.length && typeof saved.activeId === 'string' && saved.tabs.every((tab) => tab?.nodes?.root && tab.nodes[tab.currentId])) return saved;
-    } catch { /* new workspace */ }
-  }
+    }
+  } catch { /* new workspace, including an opaque sandbox origin */ }
   const tabId = id();
   return { tabs: [{ id: tabId, title: 'Analysis 1', rootFen: STARTING_FEN, result: '*', nodes: { root: rootNode(STARTING_FEN) }, currentId: 'root', mainline: {}, flipped: false }], activeId: tabId };
 }
 
 function persistentStore() {
   const store = writable<AnalysisWorkspace>(initial());
-  if (typeof localStorage !== 'undefined') store.subscribe((value) => { try { localStorage.setItem(KEY, JSON.stringify(value)); } catch { /* storage unavailable or full */ } });
+  store.subscribe((value) => { try { localStorage.setItem(KEY, JSON.stringify(value)); } catch { /* storage unavailable or full */ } });
   return store;
 }
 

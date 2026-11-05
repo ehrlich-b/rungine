@@ -1,5 +1,6 @@
 import { Chess } from 'chess.js';
 import { loadGamePgn, splitPgnGames } from './pgn';
+import { engineWorker } from './engineWorker';
 export { loadGamePgn } from './pgn';
 
 export type Player = { id: number; name: string; options?: Record<string, string | number> };
@@ -16,6 +17,14 @@ export function defaultConfig(): TournamentConfig {
   return { format: 'round-robin', gamesPerPair: 2, initial: 60000, increment: 100, parallel: defaultParallel(), openings: [], resignScore: 600, resignMoves: 3, drawScore: 20, drawMoves: 8, drawMinPly: 80 };
 }
 export type Pairing = { number: number; white: Player; black: Player; opening: Opening };
+export type TournamentState = { players: Player[]; config: TournamentConfig; pairings: Pairing[]; completed: Game[]; unfinished: number[] };
+export function createTournament(players: Player[], config: TournamentConfig): TournamentState {
+  players = structuredClone(players); config = structuredClone(config);
+  const pairings = schedule(players, config);
+  // Use the same integer milliseconds for UCI, accounting and checkpoints.
+  config.initial = Math.max(1, Math.round(config.initial)); config.increment = Math.round(config.increment);
+  return { players, config, pairings, completed: [], unfinished: [] };
+}
 export function schedule(players: Player[], config: TournamentConfig): Pairing[] {
   if (players.length < 2 || players.length > 8 || new Set(players.map(p => p.id)).size !== players.length || players.some(p => !p.name.trim()) || new Set(players.map(p => p.name)).size !== players.length) throw new Error('Choose 2–8 players with unique names.');
   if (config.format === 'match' && players.length !== 2) throw new Error('A match needs two players.');
@@ -71,7 +80,7 @@ export class Adjudicator {
 }
 
 class Engine {
-  worker = new Worker(`${import.meta.env.BASE_URL}engine/ngn-worker.js`);
+  worker = engineWorker();
   async command(command: string, match: RegExp, timeout = 15000, info?: (line: string) => void): Promise<string> {
     return new Promise((resolve, reject) => {
       const cleanup = () => { clearTimeout(timer); this.worker.removeEventListener('message', message); this.worker.removeEventListener('error', error); this.worker.removeEventListener('messageerror', error); };
@@ -169,20 +178,30 @@ async function play(pair: Pairing, config: TournamentConfig): Promise<Game> {
   chess.setHeader('TimeControl', `${config.initial / 1000}+${config.increment / 1000}`);
   return { number: pair.number, white: pair.white.name, black: pair.black.name, whiteId: pair.white.id, blackId: pair.black.id, result, reason, pgn: chess.pgn(), opening: pair.opening, moves, clocks };
 }
-export async function runTournament(players: Player[], config: TournamentConfig, update: (games: Game[], current: string) => void) {
-  // Snapshot user input: editing names after completion never rewrites a result.
-  config = structuredClone(config);
-  const pairs = schedule(structuredClone(players), config);
-  // UCI uses integer milliseconds; use the same rounded clock for accounting
-  // and exports, including decimal seconds converted by the form.
-  config.initial = Math.max(1, Math.round(config.initial));
-  config.increment = Math.round(config.increment);
-  const games: Game[] = [], active = new Map<number, string>(); let cursor = 0;
-  const notify = () => update([...games].sort((a, b) => a.number - b.number), `${active.size} playing · ${cursor - active.size}/${pairs.length} finished`);
+export async function runTournament(players: Player[], config: TournamentConfig, update: (games: Game[], current: string) => void,
+  recovery?: { state: TournamentState; save: (state: TournamentState) => Promise<void> }) {
+  const state = recovery ? structuredClone(recovery.state) : createTournament(players, config);
+  config = state.config;
+  const games = [...state.completed], completed = new Set(games.map(g => g.number));
+  // Restart every uncompleted pairing, including each interrupted parallel game.
+  const pairs = state.pairings.filter(pair => !completed.has(pair.number));
+  const active = new Set<number>(); let cursor = 0, writes = Promise.resolve();
+  const notify = () => {
+    const sorted = [...games].sort((a, b) => a.number - b.number);
+    update(sorted, `${active.size} playing · ${games.length}/${state.pairings.length} finished`);
+    if (recovery) {
+      const snapshot = structuredClone({ ...state, completed: sorted, unfinished: [...active].sort((a, b) => a - b) });
+      // Capture at the event, then serialize writes so parallel results cannot
+      // overwrite a newer snapshot. A pairing is marked before its workers run.
+      writes = writes.then(() => recovery.save(snapshot));
+    }
+    return writes;
+  };
+  await notify();
   await Promise.all(Array.from({ length: Math.min(config.parallel, pairs.length) }, async () => {
     while (cursor < pairs.length) {
-      const pair = pairs[cursor++]; active.set(pair.number, `${pair.white.name} – ${pair.black.name}`); notify();
-      const game = await play(pair, config); games.push(game); active.delete(pair.number); notify();
+      const pair = pairs[cursor++]; active.add(pair.number); await notify();
+      const game = await play(pair, config); games.push(game); active.delete(pair.number); await notify();
     }
   }));
   return games.sort((a, b) => a.number - b.number);

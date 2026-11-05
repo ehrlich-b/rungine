@@ -1,0 +1,88 @@
+import { Chess } from 'chess.js';
+import { loadGamePgn, schedule, type TournamentState } from './browserTournament';
+
+const assets = ['ngn.wasm', 'ngn-worker.js', 'wasm_exec.js', 'chess-rules.js'] as const;
+export type EngineHashes = Record<typeof assets[number], string>;
+export type TournamentCheckpoint = { version: 1; engines: EngineHashes; state: TournamentState; checksum: string };
+const corrupt = 'Cannot resume: saved tournament is corrupt. Start a new tournament.';
+export const storageNotice = 'Saving unavailable. Play can continue; reload may lose progress.';
+
+async function sha256(bytes: BufferSource): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return [...new Uint8Array(digest)].map(n => n.toString(16).padStart(2, '0')).join('');
+}
+export async function engineHashes(): Promise<EngineHashes> {
+  const entries = await Promise.all(assets.map(async name => {
+    const response = await fetch(`${import.meta.env.BASE_URL}engine/${name}`, { cache: 'no-store' });
+    if (!response.ok) throw new Error('Engine identity unavailable.');
+    return [name, await sha256(await response.arrayBuffer())];
+  }));
+  return Object.fromEntries(entries) as EngineHashes;
+}
+export async function checkpoint(engines: EngineHashes, state: TournamentState): Promise<TournamentCheckpoint> {
+  const data = structuredClone({ version: 1 as const, engines, state });
+  return { ...data, checksum: await sha256(new TextEncoder().encode(JSON.stringify(data))) };
+}
+export async function validateCheckpoint(raw: unknown, engines: EngineHashes): Promise<TournamentCheckpoint> {
+  try {
+    const saved = raw as TournamentCheckpoint;
+    if (!saved || saved.version !== 1 || !saved.engines || !saved.state || typeof saved.checksum !== 'string') throw new Error();
+    for (const name of assets) if (!/^[a-f0-9]{64}$/.test(saved.engines[name])) throw new Error();
+    if ((await checkpoint(saved.engines, saved.state)).checksum !== saved.checksum) throw new Error();
+    const s = saved.state, c = s.config;
+    if (!Array.isArray(s.players) || s.players.some(p => !Number.isInteger(p.id) || typeof p.name !== 'string' || (p.options && Object.values(p.options).some(v => !['string', 'number'].includes(typeof v))))) throw new Error();
+    if (!['match', 'round-robin', 'gauntlet'].includes(c.format) || c.gamesPerPair > 100 || !Array.isArray(c.openings)) throw new Error();
+    for (const o of c.openings) {
+      if (typeof o.name !== 'string' || typeof o.fen !== 'string' || !Array.isArray(o.moves) || o.moves.some(m => typeof m !== 'string')) throw new Error();
+      const chess = new Chess(o.fen); for (const move of o.moves) chess.move(move);
+    }
+    const pairs = schedule(s.players, c);
+    if (JSON.stringify(pairs) !== JSON.stringify(s.pairings) || !Array.isArray(s.completed) || !Array.isArray(s.unfinished)) throw new Error();
+    const seen = new Set<number>();
+    for (const g of s.completed) {
+      const pair = pairs[g.number - 1];
+      if (!pair || seen.has(g.number) || !['1-0', '0-1', '1/2-1/2'].includes(g.result) || !g.reason || !Array.isArray(g.moves)) throw new Error();
+      if (g.whiteId !== pair.white.id || g.blackId !== pair.black.id || g.white !== pair.white.name || g.black !== pair.black.name || JSON.stringify(g.opening) !== JSON.stringify(pair.opening)) throw new Error();
+      const chess = new Chess(); loadGamePgn(chess, g.pgn);
+      const h = chess.getHeaders();
+      if (h.Round !== String(g.number) || h.White !== g.white || h.Black !== g.black || h.Result !== g.result || h.Termination !== g.reason) throw new Error();
+      if (chess.history().length !== pair.opening.moves.length + g.moves.length || !Number.isFinite(g.clocks.w) || !Number.isFinite(g.clocks.b)) throw new Error();
+      seen.add(g.number);
+    }
+    if (new Set(s.unfinished).size !== s.unfinished.length || s.unfinished.some(n => !Number.isInteger(n) || !pairs[n - 1] || seen.has(n))) throw new Error();
+  } catch { throw new Error(corrupt); }
+  const saved = raw as TournamentCheckpoint;
+  if (assets.some(name => saved.engines[name] !== engines[name])) throw new Error('Cannot resume: engine changed. Start a new tournament.');
+  return structuredClone(saved);
+}
+
+/** A single atomic record; a failed write never partially commits a game. */
+export class CheckpointStore {
+  available = true;
+  constructor(private unavailable: () => void) {}
+  private async access(mode: IDBTransactionMode, value?: TournamentCheckpoint): Promise<unknown> {
+    if (!this.available) return undefined;
+    let db: IDBDatabase | undefined;
+    try {
+      db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('rungine-tournament', 1);
+        let expired = false;
+        const timer = setTimeout(() => { expired = true; reject(new Error('Storage unavailable')); }, 2000);
+        request.onupgradeneeded = () => request.result.createObjectStore('checkpoints');
+        request.onsuccess = () => { clearTimeout(timer); if (expired) request.result.close(); else resolve(request.result); };
+        request.onerror = () => { clearTimeout(timer); reject(request.error); };
+        request.onblocked = () => { clearTimeout(timer); expired = true; reject(new Error('Storage blocked')); };
+      });
+      return await new Promise((resolve, reject) => {
+        const tx = db!.transaction('checkpoints', mode);
+        const store = tx.objectStore('checkpoints');
+        const request = mode === 'readonly' ? store.get('current') : store.put(value, 'current');
+        tx.oncomplete = () => resolve(mode === 'readonly' ? request.result : undefined);
+        tx.onabort = tx.onerror = () => reject(tx.error ?? request.error ?? new Error('Storage unavailable'));
+      });
+    } catch { this.available = false; this.unavailable(); return undefined; }
+    finally { db?.close(); }
+  }
+  read(): Promise<unknown> { return this.access('readonly'); }
+  async write(value: TournamentCheckpoint): Promise<void> { await this.access('readwrite', value); }
+}

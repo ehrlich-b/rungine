@@ -1,11 +1,12 @@
 /* UCI lines over postMessage. One Go engine per game; the supervisor bounds
  * cancellation even while synchronous Wasm cannot process worker messages. */
-const url = new URL(self.location.href);
+const url = new URL(self.rungineEngineURL || self.location.href);
+const asset = name => new URL(name, url).href;
 if (url.searchParams.has('compute')) {
-  importScripts('wasm_exec.js');
+  importScripts(asset('wasm_exec.js'));
   (async () => {
     const go = new Go();
-    const response = await fetch(new URL('ngn.wasm', self.location.href));
+    const response = await fetch(asset('ngn.wasm'));
     if (!response.ok) throw new Error(`ngn.wasm: ${response.status}`);
     const { instance } = await WebAssembly.instantiate(await response.arrayBuffer(), go.importObject);
     go.run(instance).catch(error => postMessage({ error: String(error) }));
@@ -23,8 +24,8 @@ if (url.searchParams.has('compute')) {
     } catch (error) { postMessage({ error: String(error) }); }
   };
 } else {
-  importScripts('chess-rules.js');
-  let child, ready = false, searching = false, best = '0000', pending = [], stopTimer;
+  importScripts(asset('chess-rules.js'));
+  let child, childBlob, ready = false, searching = false, best = '0000', pending = [], stopTimer;
   let position = 'position startpos';
   function legalFallback(command) {
     const words = command.trim().split(/\s+/);
@@ -41,20 +42,29 @@ if (url.searchParams.has('compute')) {
   // Opt-in callback yields preserve the hash when cancellation reaches the
   // child. Production terminates immediately after the measured NPS tradeoff.
   const cooperative = url.searchParams.has('cooperative');
+  function releaseBlob() { if (childBlob) URL.revokeObjectURL(childBlob); childBlob = undefined; }
   function stop(report = true) {
     const active = searching;
     searching = false;
     clearTimeout(stopTimer);
     if (active) {
-      child?.terminate(); child = undefined; ready = false; pending = [];
+      child?.terminate(); releaseBlob(); child = undefined; ready = false; pending = [];
       if (report) postMessage(`bestmove ${best}`);
     }
   }
   function prepare() {
     if (child) return;
-    const current = child = new Worker(new URL(`ngn-worker.js?compute${cooperative ? '&cooperative' : ''}`, self.location.href));
+    const computeURL = asset(`ngn-worker.js?compute${cooperative ? '&cooperative' : ''}`);
+    let source = computeURL;
+    if (self.rungineEngineURL) {
+      source = childBlob = URL.createObjectURL(new Blob([
+        `self.rungineEngineURL = ${JSON.stringify(computeURL)}; importScripts(${JSON.stringify(asset('ngn-worker.js'))});`,
+      ], { type: 'text/javascript' }));
+    }
+    const current = child = new Worker(source);
     current.onmessage = ({ data }) => {
       if (child !== current) return;
+      releaseBlob();
       if (data.ready) {
         ready = true;
         for (const command of options.values()) current.postMessage(command);
@@ -72,7 +82,7 @@ if (url.searchParams.has('compute')) {
     };
     current.onerror = () => {
       if (child !== current) return;
-      postMessage('info string Engine failed to load'); stop();
+      postMessage('info string Engine failed to load'); stop(); releaseBlob();
       current.terminate(); child = undefined; ready = false; pending = [];
     };
   }
@@ -117,7 +127,7 @@ if (url.searchParams.has('compute')) {
       }
       case 'ucinewgame':
         stop(false); position = 'position startpos'; fallback = legalFallback(position); send(data); break;
-      case 'quit': stop(false); child?.terminate(); close(); break;
+      case 'quit': stop(false); child?.terminate(); releaseBlob(); close(); break;
       default: send(data);
     }
   };
