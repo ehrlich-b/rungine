@@ -1,0 +1,32 @@
+{
+  "id": 1,
+  "white": "Rungine White",
+  "black": "Rungine Black",
+  "state": "running",
+  "result": "*",
+  "pgn": "[Result \"*\"]\n\n1. e4 e5 *\n",
+  "fen": "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2",
+  "moves": [
+    {
+      "Ply": 2,
+      "Side": "b",
+      "UCI": "e7e5",
+      "SAN": "e5",
+      "HasInfo": true,
+      "Info": {
+        "Score": {
+          "Centipawns": 42,
+          "Mate": null,
+          "LowerBound": true,
+          "UpperBound": false
+        }
+      },
+      "ClockAfter": 4000000000,
+      "Elapsed": 1000000000,
+      "BestMoveAt": "2026-11-05T12:00:00Z"
+    }
+  ],
+  "whiteClock": 4500,
+  "blackClock": 4000,
+  "updatedAt": "2026-11-05T12:00:00Z"
+}

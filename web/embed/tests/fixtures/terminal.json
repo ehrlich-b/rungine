@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "runId": "match-2026-11-05",
+  "gameId": "1",
+  "epoch": 0,
+  "revision": 1,
+  "state": "finished",
+  "result": "1-0",
+  "pgn": "[White \"Rungine White\"]\n[Black \"Rungine Black\"]\n[Result \"1-0\"]\n\n1. e4 1-0\n",
+  "contentSha256": "c8c33b3af71b9ede4c3e3f07a20cc9bb5b09bceaa1d107952e055582b0d5ca88",
+  "provenance": {
+    "kind": "inline",
+    "sourceId": null,
+    "white": {
+      "name": "Rungine White",
+      "version": null,
+      "binarySha256": null
+    },
+    "black": {
+      "name": "Rungine Black",
+      "version": null,
+      "binarySha256": null
+    }
+  },
+  "score": null
+}

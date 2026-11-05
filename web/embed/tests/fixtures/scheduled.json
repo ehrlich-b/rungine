@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "runId": "match-2026-11-05",
+  "gameId": "1",
+  "epoch": 0,
+  "revision": 0,
+  "state": "scheduled",
+  "result": null,
+  "pgn": "",
+  "contentSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "provenance": {
+    "kind": "inline",
+    "sourceId": null,
+    "white": {
+      "name": "Rungine White",
+      "version": null,
+      "binarySha256": null
+    },
+    "black": {
+      "name": "Rungine Black",
+      "version": null,
+      "binarySha256": null
+    }
+  },
+  "score": null
+}
