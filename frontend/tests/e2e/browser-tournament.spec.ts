@@ -89,6 +89,112 @@ for (const [mode, reason] of [['illegal','Illegal move'],['crash','Engine failur
   save(`fault-${mode}.json`,result);
 });
 
+test('fragments: decimal clocks use integer UCI milliseconds and matching accounting', async ({ page }) => {
+  await scripted(page); await page.goto('/#/tournaments');
+  const result = await page.evaluate(async () => {
+    const m = await import('/src/lib/browserTournament.ts');
+    const games = await m.runTournament([{id:1,name:'A'},{id:2,name:'B'}], {...m.defaultConfig(),initial:1000.6,increment:2.01*1000,parallel:2}, () => {});
+    return {games,commands:(window as any).workerStats.commands.filter((c:string) => c.startsWith('go '))};
+  });
+  expect(result.commands).toHaveLength(8);
+  expect(result.commands.every((c:string) => /^go wtime \d+ btime \d+ winc 2010 binc 2010$/.test(c))).toBe(true);
+  for (const g of result.games) {
+    expect(g.reason).toBe('Checkmate'); expect(g.pgn).toContain('[TimeControl "1.001+2.01"]');
+    const clocks = {w:1001,b:1001};
+    for (const move of g.moves) { clocks[move.side] += 2010-move.elapsed; expect(Math.abs(clocks[move.side]-move.clockAfter)).toBeLessThan(0.001); }
+  }
+  save('decimal-clocks.json',result);
+});
+
+test('fragments: real ngn accepts a 2.01 second increment from the form', async ({ page }) => {
+  await page.goto('/#/tournaments');
+  await page.getByLabel('Clock (seconds)',{exact:true}).fill('1');
+  await page.getByLabel('Increment (seconds)',{exact:true}).fill('2.01');
+  await page.getByLabel('Parallel games',{exact:true}).fill('1');
+  await page.getByLabel('Openings (EPD or PGN)',{exact:true}).setInputFiles({name:'mate.epd',mimeType:'text/plain',buffer:Buffer.from('6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - id "Mate in one";')});
+  await page.getByRole('button',{name:'Start tournament',exact:true}).click();
+  await expect(page.getByText('2 games completed',{exact:true})).toBeVisible({timeout:20000});
+  const rows = await page.locator('.game').allTextContents();
+  expect(rows).toHaveLength(2); for (const row of rows) expect(row).toContain('1-0 · Checkmate');
+  save('decimal-clocks-real.json',{incrementSeconds:2.01,rows});
+});
+
+test('fragments: replay stays on the selected game as earlier parallel games finish', async ({ page }) => {
+  const errors:string[]=[]; page.on('pageerror',e => errors.push(e.message));
+  await page.addInitScript(() => {
+    let next=0;
+    window.Worker=class extends EventTarget {
+      id=++next; position='';
+      postMessage(command:string) {
+        if(command.startsWith('position ')) this.position=command;
+        const send=(data:string) => setTimeout(() => this.dispatchEvent(new MessageEvent('message',{data})),1);
+        if(command==='uci') send('uciok'); else if(command==='isready') send('readyok');
+        else if(command.startsWith('go ')) {
+          if(this.id===1) { (window as any).releaseSlow=() => send('bestmove e2e5'); return; }
+          const ply=this.position.split(' moves ')[1]?.split(' ').length ?? 0;
+          send('bestmove '+['f2f3','e7e5','g2g4','d8h4'][ply]);
+        }
+      }
+      terminate() {}
+    } as unknown as typeof Worker;
+  });
+  await page.goto('/#/tournaments');
+  await page.getByLabel('Parallel games',{exact:true}).fill('2');
+  await page.getByRole('button',{name:'Start tournament',exact:true}).click();
+  await expect(page.locator('.game')).toHaveCount(1);
+  await page.locator('.game button').first().click();
+  await page.getByRole('button',{name:'Next',exact:true}).click();
+  await page.getByRole('button',{name:'Next',exact:true}).click();
+  const before=await page.locator('.replay').innerHTML();
+  await page.evaluate(() => (window as any).releaseSlow());
+  await expect(page.getByText('2 games completed',{exact:true})).toBeVisible();
+  await expect(page.locator('.replay h2')).toHaveText('Game 2');
+  expect(await page.locator('.replay').innerHTML()).toBe(before);
+  await page.getByRole('button',{name:'Next',exact:true}).click();
+  await expect(page.getByText('Move 3 / 4',{exact:true})).toBeVisible();
+  await page.locator('.game button').first().click();
+  await expect(page.locator('.replay h2')).toHaveText('Game 1');
+  await expect(page.getByText('Move 0 / 0',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Next',exact:true})).toBeDisabled();
+  expect(errors).toEqual([]); save('parallel-replay.json',{selectedGame:2,preservedPly:2,errors});
+});
+
+test('fragments: quoted and backslash names replay in the shipping viewer with setup and comments', async ({ page }) => {
+  await scripted(page); await page.goto('/#/tournaments');
+  const names=['ngn "Reference" \\ local','ngn \\ "Challenger"'];
+  const games=await page.evaluate(async names => {
+    const m=await import('/src/lib/browserTournament.ts');
+    return m.runTournament(names.map((name,id) => ({id,name})),{...m.defaultConfig(),initial:1000,parallel:2},()=>{});
+  },names);
+  const setup=readFileSync(path.resolve('../web/viewer/tests/fixtures/promotion.pgn'),'utf8');
+  const setupGame=new Chess(); setupGame.loadPgn(setup);
+  const escaped=(s:string) => s.replace(/\\/g,'\\\\').replace(/"/g,'\\"');
+  const inputs=[...games.map(g => ({pgn:g.pgn,white:g.white,black:g.black,result:g.result})),
+    {pgn:setup.replace(/^\[White .*$/m,`[White "${escaped(names[0])}"]`).replace(/^\[Black .*$/m,`[Black "${escaped(names[1])}"]`),white:names[0],black:names[1],result:'*'}];
+  const parsed=await page.evaluate(async inputs => {
+    const {Chess}=await import('/node_modules/chess.js/dist/esm/chess.js');
+    const {loadGamePgn,parseOpenings}=await import('/src/lib/browserTournament.ts');
+    return inputs.map(input => { const c=new Chess(); loadGamePgn(c,input.pgn); return {headers:c.getHeaders(),fen:c.fen(),plies:c.history().length,comments:c.getComments(),book:parseOpenings(input.pgn,'pgn')}; });
+  },inputs);
+  await page.addScriptTag({content:readFileSync(path.resolve('../web/viewer/rungine-viewer.js'),'utf8')});
+  await page.evaluate(() => document.querySelector('main')!.appendChild(document.createElement('rungine-viewer')));
+  const viewer=page.locator('rungine-viewer');
+  for(const [i,input] of inputs.entries()) {
+    expect(parsed[i].headers.White).toBe(input.white); expect(parsed[i].headers.Black).toBe(input.black);
+    expect(parsed[i].headers.Result).toBe(input.result); expect(parsed[i].book[0].moves).toHaveLength(parsed[i].plies);
+    expect(parsed[i].comments.length).toBeGreaterThan(0);
+    await viewer.evaluate((el,pgn) => { (el as any).pgn=pgn; },input.pgn);
+    await expect(viewer.locator('header strong').nth(0)).toHaveText(input.white);
+    await expect(viewer.locator('header strong').nth(1)).toHaveText(input.black);
+    await expect(viewer.locator('[role="alert"]')).toHaveCount(0);
+    await viewer.getByRole('button',{name:'Last move',exact:true}).click();
+    await expect(viewer.locator('.viewer')).toHaveAttribute('data-fen',parsed[i].fen);
+  }
+  expect(parsed[2].fen).toBe(setupGame.fen()); expect(parsed[2].headers.SetUp).toBe('1');
+  await expect(viewer.getByLabel('Evaluation',{exact:true})).toBeVisible();
+  save('quoted-export.json',{names,parsed,viewerReplayed:inputs.length});
+});
+
 test('scoring: identical results agree with a compiled Go test binary', async ({ page }) => {
   test.setTimeout(60000); mkdirSync(evidence,{recursive:true});
   const input=readFileSync(data('scoring.json'),'utf8');

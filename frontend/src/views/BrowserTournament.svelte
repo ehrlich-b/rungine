@@ -7,9 +7,9 @@
   let roster = $state<Player[]>([]); let nextId = 3;
   let config = $state(defaultConfig()); let seconds = $state(60); let increment = $state(0.1);
   let running = $state(false); let current = $state(''); let error = $state(''); let openingFile = $state('Start position');
-  let games = $state<Game[]>([]); let showAll = $state(false); let selected = $state(-1); let ply = $state(0);
+  let games = $state<Game[]>([]); let showAll = $state(false); let selected = $state<Game | null>(null); let ply = $state(0);
   let replay = $derived.by(() => {
-    const c = new Chess(); if (selected >= 0) loadGamePgn(c, games[selected].pgn);
+    const c = new Chess(); if (selected) loadGamePgn(c, selected.pgn);
     const moves = c.history({ verbose: true }), root = moves[0]?.before ?? c.fen();
     return { fen: ply ? moves[ply - 1].after : root, moves };
   });
@@ -17,7 +17,7 @@
   let standings = $derived(buildStandings(standingPlayers, games));
   let valid = $derived(players.length >= 2 && players.length <= 8 && (config.format !== 'match' || players.length === 2) && players.every(p => p.name.trim()) && new Set(players.map(p => p.name)).size === players.length && Number.isInteger(config.gamesPerPair) && config.gamesPerPair > 0 && config.gamesPerPair <= 100 && config.gamesPerPair % 2 === 0 && Number.isInteger(config.parallel) && config.parallel > 0 && seconds > 0 && increment >= 0);
   async function start() {
-    error = ''; games = []; roster = players.map(p => ({ ...p })); showAll = false; selected = -1; running = true;
+    error = ''; games = []; roster = players.map(p => ({ ...p })); showAll = false; selected = null; ply = 0; running = true;
     try { await runTournament($state.snapshot(players), { ...$state.snapshot(config), initial: seconds * 1000, increment: increment * 1000 }, (g, c) => { games = g; current = c; }); }
     catch (e) { error = String(e); } finally { running = false; current = ''; }
   }
@@ -53,9 +53,9 @@
       <div class="table-wrap"><table><thead><tr><th>Player</th><th>W/D/L</th><th>Score</th><th>Elo Δ <small>95% interval</small></th></tr></thead><tbody>{#each standings as p}<tr><td title={p.name}>{p.name}</td><td>{p.wins}/{p.draws}/{p.losses}</td><td>{p.points} <small>{(p.score * 100).toFixed(0)}%</small></td><td>{#if p.played}{p.elo[1].toFixed(1)}<small>[{p.elo[0].toFixed(1)}, {p.elo[2].toFixed(1)}]</small>{:else}—{/if}</td></tr>{/each}</tbody></table></div>
       <p class="hint">Elo difference against opponents played.</p>
       <h2>Games</h2>{#if games.length === 0}<p>No games yet.</p>{/if}
-      {#each (showAll ? games : games.slice(0, 8)) as game, i}<div class="game"><button onclick={() => { selected = i; ply = 0; }}><span>{game.number}. {game.white} – {game.black}</span><small>{game.result} · {game.reason}</small></button><button aria-label={`PGN game ${game.number}`} onclick={() => download(game.pgn, `game-${game.number}.pgn`)}>PGN</button></div>{/each}
+      {#each (showAll ? games : games.slice(0, 8)) as game}<div class="game"><button onclick={() => { selected = game; ply = 0; }}><span>{game.number}. {game.white} – {game.black}</span><small>{game.result} · {game.reason}</small></button><button aria-label={`PGN game ${game.number}`} onclick={() => download(game.pgn, `game-${game.number}.pgn`)}>PGN</button></div>{/each}
       {#if games.length > 8}<button onclick={() => showAll = !showAll}>{showAll ? 'Show fewer' : `+${games.length - 8} more`}</button>{/if}
-      {#if selected >= 0}<div class="replay"><h2>Game {games[selected].number}</h2><Board fen={replay.fen} size={32}/><p>Move {ply} / {replay.moves.length}</p><button disabled={ply === 0} onclick={() => ply--}>Previous</button> <button disabled={ply === replay.moves.length} onclick={() => ply++}>Next</button><p>{replay.moves.map(m => m.san).join(' ')}</p></div>{/if}
+      {#if selected}<div class="replay"><h2>Game {selected.number}</h2><Board fen={replay.fen} size={32}/><p>Move {ply} / {replay.moves.length}</p><button disabled={ply === 0} onclick={() => ply--}>Previous</button> <button disabled={ply === replay.moves.length} onclick={() => ply++}>Next</button><p>{replay.moves.map(m => m.san).join(' ')}</p></div>{/if}
     </div>
   </div>
 </section>

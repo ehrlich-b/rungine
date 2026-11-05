@@ -1,9 +1,10 @@
 import { Chess } from 'chess.js';
 import type { AnalysisTab } from '../../../frontend/src/lib/analysis';
+import { loadGamePgn } from '../../../frontend/src/lib/pgn';
 
 export function parseGame(pgn: string) {
   const chess = new Chess();
-  chess.loadPgn(pgn);
+  loadGamePgn(chess, pgn);
   const headers = chess.getHeaders();
   const history = chess.history({ verbose: true });
   const start = history[0]?.before ?? chess.fen();

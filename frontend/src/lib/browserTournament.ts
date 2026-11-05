@@ -1,4 +1,6 @@
 import { Chess } from 'chess.js';
+import { loadGamePgn } from './pgn';
+export { loadGamePgn } from './pgn';
 
 export type Player = { id: number; name: string; options?: Record<string, string | number> };
 export type Opening = { name: string; fen: string; moves: string[] };
@@ -34,10 +36,6 @@ export function schedule(players: Player[], config: TournamentConfig): Pairing[]
   return out;
 }
 
-// Preserve setup tags when names contain escaped quotes unsupported by chess.js.
-export function loadGamePgn(chess: Chess, pgn: string) {
-  chess.loadPgn(pgn.replace(/^\[(?!FEN |SetUp |Result )[^\n]*\]\r?\n/gm, ''));
-}
 export function parseOpenings(text: string, format: 'epd' | 'pgn'): Opening[] {
   const out: Opening[] = [];
   if (format === 'epd') {
@@ -167,6 +165,10 @@ export async function runTournament(players: Player[], config: TournamentConfig,
   // Snapshot user input: editing names after completion never rewrites a result.
   config = structuredClone(config);
   const pairs = schedule(structuredClone(players), config);
+  // UCI uses integer milliseconds; use the same rounded clock for accounting
+  // and exports, including decimal seconds converted by the form.
+  config.initial = Math.max(1, Math.round(config.initial));
+  config.increment = Math.round(config.increment);
   const games: Game[] = [], active = new Map<number, string>(); let cursor = 0;
   const notify = () => update([...games].sort((a, b) => a.number - b.number), `${active.size} playing · ${cursor - active.size}/${pairs.length} finished`);
   await Promise.all(Array.from({ length: Math.min(config.parallel, pairs.length) }, async () => {

@@ -1,6 +1,6 @@
 import { defineConfig, devices } from '@playwright/test';
 
-const PORT = 5174;
+const PORT = Number(process.env.RUNGINE_TEST_PORT || 5174);
 
 export default defineConfig({
   testDir: './tests/e2e',
@@ -22,7 +22,7 @@ export default defineConfig({
   webServer: {
     command: `npm run ${process.env.RUNGINE_PREVIEW ? 'preview' : 'dev'} -- --port ${PORT} --strictPort`,
     url: `http://localhost:${PORT}`,
-    reuseExistingServer: !process.env.CI && !process.env.RUNGINE_PREVIEW,
+    reuseExistingServer: !process.env.CI && !process.env.RUNGINE_PREVIEW && !process.env.RUNGINE_TEST_PORT,
     timeout: 60_000,
   },
 });
