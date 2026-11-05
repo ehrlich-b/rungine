@@ -66,9 +66,9 @@ elif mode == 'media':
     files = [out / name for name in layout['screenshots']] + [out / 'analyze.webm']
     for file in files[:-1]:
         assert file.read_bytes().startswith(b'\x89PNG\r\n\x1a\n')
-    video = json.loads(run('ffprobe','-v','error','-count_frames','-select_streams','v:0','-show_entries','stream=codec_name,width,height,nb_read_frames:format=duration','-of','json',str(files[-1])))
-    assert video['streams'][0]['codec_name'] in ['vp8','vp9'] and int(video['streams'][0]['nb_read_frames']) > 20
-    assert float(video['format']['duration']) > 1
+    video = json.loads(run('node', 'web/home/tests/media.mjs'))
+    assert video['width'] == 960 and video['height'] == 600
+    assert video['durationSeconds'] > 1 and video['presentedFrames'] > 20
     assert not any(p.name in ['analyze.html','ngn.wasm'] for p in out.rglob('*'))
     assert (out / 'PREVIEW.txt').is_file()
     save('media.json', {'files':[{'path':file.name,'bytes':file.stat().st_size,'sha256':hashlib.sha256(file.read_bytes()).hexdigest()} for file in files], 'video':video})
