@@ -172,11 +172,30 @@ test('viewer Analyze evaluates the shown replay position and stops immediately',
   await page.keyboard.press('End');
   await expect(page.locator('.ply')).toContainText('3 / 3');
   await expect(page.getByTestId('browser-line')).toBeVisible({ timeout: 20000 });
+  // Measure the rendered response from the real click event inside the browser;
+  // automation round trips and WebKit's post-click wait are outside that budget.
+  await toggle.evaluate(button => {
+    (window as any).__stopTiming = new Promise<number>(resolve => {
+      button.addEventListener('click', () => {
+        const at = performance.now();
+        const section = button.closest('section')!;
+        const observer = new MutationObserver(() => {
+          if (button.getAttribute('aria-pressed') === 'false' && !section.querySelector('[data-testid="browser-line"]')) {
+            observer.disconnect(); resolve(performance.now() - at);
+          }
+        });
+        observer.observe(section, { attributes: true, childList: true, subtree: true });
+      }, { capture: true, once: true });
+    });
+  });
   const at = Date.now();
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await expect(page.getByTestId('browser-line')).toHaveCount(0);
-  expect(Date.now() - at).toBeLessThan(500);
+  const driverMs = Date.now() - at;
+  const browserMs = await page.evaluate(() => (window as any).__stopTiming as Promise<number>);
+  console.log(`Analysis stop: ${JSON.stringify({ browserMs, driverMs })}`);
+  expect(browserMs).toBeLessThan(500);
   await page.waitForTimeout(200);
   await expect(page.getByTestId('browser-line')).toHaveCount(0);
 });

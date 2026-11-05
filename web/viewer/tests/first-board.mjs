@@ -43,7 +43,7 @@ try {
     catch (error) { result.status = 'missing'; result.error = String(error); failed = true; continue; }
     let browser;
     try {
-      browser = await engines[name].launch({ headless: true });
+      browser = await engines[name].launch({ headless: true, executablePath: executable });
       result.version = browser.version();
       for (let sample = 0; sample < 5; sample++) {
         const context = await browser.newContext({ viewport: report.viewport });
