@@ -87,17 +87,92 @@ func TestRecoveryRejectsCorruptState(t *testing.T) {
 	}
 }
 
-func TestRecoveryRestoresStopper(t *testing.T) {
-	r := &recovery{state: checkpoint{Completed: map[int]savedGame{1: {Pairing: tournament.Pairing{GameNumber: 1}, Outcome: chess.WhiteWins, PGN: "won"}}}}
-	cfg := tournament.SchedulerConfig{ShouldStop: func(o tournament.GameOutcome) bool { return o.Result.Outcome == chess.WhiteWins }}
+func TestRecoveryRestoresSPRTWithoutReordering(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state")
+	r, err := newRecovery(path, false, []string{"--sprt=0,50,0.4,0.4"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := tournament.SPRTConfig{Elo0: 0, Elo1: 50, Alpha: .4, Beta: .4}
+	if err := r.configureSPRT(config, "A", nil); err != nil {
+		t.Fatal(err)
+	}
+	cfg := tournament.SchedulerConfig{}
 	r.hook(&cfg, func() {})
+	// Completion order WWWLWL continues, but game-number order WWWWLL
+	// crosses the H1 boundary after four games.
+	ids := []int{1, 2, 3, 5, 4, 6}
+	for i, id := range ids {
+		outcome := chess.WhiteWins
+		if i == 3 || i == 5 {
+			outcome = chess.BlackWins
+		}
+		o := tournament.GameOutcome{Pairing: tournament.Pairing{GameNumber: id, White: tournament.EngineSpec{Name: "A"}, Black: tournament.EngineSpec{Name: "B"}}, Result: &tournament.Result{Outcome: outcome}, PGN: "finished"}
+		cfg.OnGameComplete(o)
+		if cfg.ShouldStop(o) {
+			t.Fatalf("unexpected decision at completion %d", i+1)
+		}
+	}
+	restored, err := newRecovery(path, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restored.configureSPRT(config, "A", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := *restored.state.SPRT; got != (savedSPRT{Wins: 4, Losses: 2}) {
+		t.Fatalf("lost tally: %+v", got)
+	}
+	resumedCfg := tournament.SchedulerConfig{}
+	restored.hook(&resumedCfg, func() {})
+	if resumedCfg.ShouldStop(tournament.GameOutcome{}) {
+		t.Fatal("resume invented a stopping decision")
+	}
+	// The next observation must extend the saved tally, not a reconstructed prefix.
+	o := tournament.GameOutcome{Pairing: tournament.Pairing{GameNumber: 7, White: tournament.EngineSpec{Name: "A"}}, Result: &tournament.Result{Outcome: chess.BlackWins}, PGN: "finished"}
+	resumedCfg.OnGameComplete(o)
+	if got := *restored.state.SPRT; got != (savedSPRT{Wins: 4, Losses: 3}) {
+		t.Fatalf("bad resumed tally: %+v", got)
+	}
+}
+
+func TestRecoveryPersistsSPRTDecisionAndRejectsLegacy(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state")
+	r, err := newRecovery(path, false, []string{"--sprt=0,50,0.4,0.4"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := tournament.SPRTConfig{Elo0: 0, Elo1: 50, Alpha: .4, Beta: .4}
+	if err := r.configureSPRT(config, "A", nil); err != nil {
+		t.Fatal(err)
+	}
+	cfg := tournament.SchedulerConfig{}
+	r.hook(&cfg, func() {})
+	for i := 1; i <= 5; i++ {
+		o := tournament.GameOutcome{Pairing: tournament.Pairing{GameNumber: i, White: tournament.EngineSpec{Name: "A"}}, Result: &tournament.Result{Outcome: chess.WhiteWins}, PGN: "finished"}
+		cfg.OnGameComplete(o)
+	}
+	restored, err := newRecovery(path, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restored.configureSPRT(config, "A", nil); err != nil {
+		t.Fatal(err)
+	}
+	if !restored.state.SPRT.Stopped || restored.state.SPRT.Wins != 4 || len(restored.state.Completed) != 5 {
+		t.Fatalf("decision or in-flight game lost: %+v", restored.state)
+	}
 	scheduler, _ := tournament.NewScheduler(tournament.SchedulerConfig{Factory: func(context.Context, tournament.EngineSpec) (*tournament.RunningEngine, error) {
-		t.Fatal("dispatched after restored stop")
+		t.Fatal("dispatched after decision")
 		return nil, nil
 	}})
-	outcomes := r.run(context.Background(), scheduler, []tournament.Pairing{{GameNumber: 1}, {GameNumber: 2}})
-	if outcomes[1].Err != tournament.ErrSchedulerStopped {
+	outcomes := restored.run(context.Background(), scheduler, []tournament.Pairing{{GameNumber: 6}})
+	if outcomes[0].Err != tournament.ErrSchedulerStopped {
 		t.Fatalf("stop decision lost: %+v", outcomes)
+	}
+	legacy := &recovery{state: checkpoint{Completed: map[int]savedGame{1: {}}}}
+	if err := legacy.configureSPRT(config, "A", nil); err == nil {
+		t.Fatal("accepted legacy checkpoint with unknown SPRT decision")
 	}
 }
 

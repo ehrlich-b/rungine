@@ -25,3 +25,7 @@ the saved arguments. `--seed` determines the opening order. Keep engine binaries
 and opening files available at the same paths with the same contents. Use a new
 state filename to start a new tournament; an existing checkpoint is never
 silently replaced. A checkpoint write failure stops the tournament with an error.
+
+SPRT checkpoints retain the observed tally and stopping decision as games finish.
+Older checkpoints with completed SPRT games cannot be resumed because their
+original stopping decision was not recorded.

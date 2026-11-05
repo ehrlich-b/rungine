@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -33,18 +32,26 @@ type savedGame struct {
 	PGN     string
 }
 
+type savedSPRT struct {
+	Wins, Draws, Losses int
+	Stopped             bool
+}
+
 type checkpoint struct {
 	Version   int
 	Args      []string
 	Completed map[int]savedGame
+	SPRT      *savedSPRT `json:",omitempty"`
 }
 
 type recovery struct {
-	mu      sync.Mutex
-	path    string
-	state   checkpoint
-	err     error
-	stopped bool
+	mu         sync.Mutex
+	path       string
+	state      checkpoint
+	err        error
+	sprtConfig *tournament.SPRTConfig
+	candidate  string
+	onDecision func(tournament.SPRTResult)
 }
 
 // A resume invocation supplies only --state and --resume. Tournament settings
@@ -168,27 +175,62 @@ func atomicWrite(path string, data []byte) error {
 	return dir.Sync()
 }
 
-func (r *recovery) hook(cfg *tournament.SchedulerConfig, cancel context.CancelFunc) {
-	// Restore sequential stopping statistics from committed games before dispatch.
-	if cfg.ShouldStop != nil {
-		ids := make([]int, 0, len(r.state.Completed))
-		for id := range r.state.Completed {
-			ids = append(ids, id)
+// configureSPRT restores the observed tally and decision, without replaying
+// game-number-ordered results. Older checkpoints lack the completion order.
+func (r *recovery) configureSPRT(cfg tournament.SPRTConfig, candidate string, onDecision func(tournament.SPRTResult)) error {
+	if r.state.SPRT == nil {
+		if len(r.state.Completed) != 0 {
+			return errors.New("cannot resume legacy SPRT checkpoint: stopping state was not saved")
 		}
-		sort.Ints(ids)
-		for _, id := range ids {
-			g := r.state.Completed[id]
-			if cfg.ShouldStop(tournament.GameOutcome{Pairing: g.Pairing, Result: &tournament.Result{Outcome: g.Outcome, Reason: g.Reason}, PGN: g.PGN}) {
-				r.stopped = true
-			}
+		r.state.SPRT = &savedSPRT{}
+	}
+	r.sprtConfig, r.candidate, r.onDecision = &cfg, candidate, onDecision
+	return nil
+}
+
+func (r *recovery) hook(cfg *tournament.SchedulerConfig, cancel context.CancelFunc) {
+	previous := cfg.OnGameComplete
+	if r.sprtConfig != nil {
+		cfg.ShouldStop = func(tournament.GameOutcome) bool {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			return r.state.SPRT.Stopped
 		}
 	}
-	previous := cfg.OnGameComplete
 	cfg.OnGameComplete = func(o tournament.GameOutcome) {
 		if o.Err == nil && o.Result != nil && (o.Result.Outcome == chess.WhiteWins || o.Result.Outcome == chess.BlackWins || o.Result.Outcome == chess.Drawn) {
 			r.mu.Lock()
 			if r.err == nil {
 				r.state.Completed[o.Pairing.GameNumber] = savedGame{Pairing: o.Pairing, Outcome: o.Result.Outcome, Reason: o.Result.Reason, Loser: o.Result.Loser, PGN: o.PGN}
+				if r.sprtConfig != nil && !r.state.SPRT.Stopped {
+					tally := r.state.SPRT
+					white := o.Pairing.White.Name == r.candidate
+					if white || o.Pairing.Black.Name == r.candidate {
+						switch o.Result.Outcome {
+						case chess.Drawn:
+							tally.Draws++
+						case chess.WhiteWins:
+							if white {
+								tally.Wins++
+							} else {
+								tally.Losses++
+							}
+						case chess.BlackWins:
+							if white {
+								tally.Losses++
+							} else {
+								tally.Wins++
+							}
+						}
+						result := r.sprtConfig.Evaluate(tally.Wins, tally.Draws, tally.Losses)
+						if result.Decision != tournament.SPRTContinue {
+							tally.Stopped = true
+							if r.onDecision != nil {
+								r.onDecision(result)
+							}
+						}
+					}
+				}
 				if r.path != "" {
 					r.err = r.save()
 					if r.err != nil {
@@ -212,7 +254,7 @@ func (r *recovery) run(ctx context.Context, sch *tournament.Scheduler, pairings 
 		}
 	}
 	var fresh []tournament.GameOutcome
-	if r.stopped {
+	if r.state.SPRT != nil && r.state.SPRT.Stopped {
 		for _, p := range pending {
 			fresh = append(fresh, tournament.GameOutcome{Pairing: p, Err: tournament.ErrSchedulerStopped})
 		}

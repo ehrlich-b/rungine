@@ -133,6 +133,7 @@ func run() error {
 		},
 	}
 
+	var sprtConfig *tournament.SPRTConfig
 	var progress *progressWriter
 	sprtCfg := tournament.SPRTConfig{Alpha: .05, Beta: .05, PairMode: *pairMode}
 	if *sprtFlag != "" || *progressJSON != "" {
@@ -166,6 +167,10 @@ func run() error {
 			func(r tournament.SPRTResult) {
 				fmt.Fprintf(os.Stderr, "SPRT: %s (LLR=%.3f, bounds [%.3f, %.3f])\n", r.Decision, r.LLR, r.LowerBound, r.UpperBound)
 			})
+
+		if *sprtFlag != "" && *statePath != "" {
+			sprtConfig = &sprtCfg
+		}
 	}
 
 	var feed *live.Feed
@@ -184,6 +189,14 @@ func run() error {
 	recovery, err := newRecovery(*statePath, *resume, args)
 	if err != nil {
 		return err
+	}
+	if sprtConfig != nil {
+		if err := recovery.configureSPRT(*sprtConfig, specs[0].Name, func(r tournament.SPRTResult) {
+			fmt.Fprintf(os.Stderr, "SPRT: %s (LLR=%.3f, bounds [%.3f, %.3f])\n",
+				r.Decision, r.LLR, r.LowerBound, r.UpperBound)
+		}); err != nil {
+			return err
+		}
 	}
 	recovery.hook(&cfg, cancel)
 	sch, err := tournament.NewScheduler(cfg)
