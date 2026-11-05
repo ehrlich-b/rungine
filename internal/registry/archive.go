@@ -94,7 +94,7 @@ func extractZipContents(archivePath string, root *os.Root, binaryName string, bu
 			return "", err
 		}
 		mode := f.Mode()
-		if !mode.IsRegular() && !mode.IsDir() {
+		if mode.Type() != 0 && mode.Type() != os.ModeDir {
 			return "", fmt.Errorf("%w: unsupported zip entry %q", ErrInvalidArchive, f.Name)
 		}
 		rc, err := f.Open()

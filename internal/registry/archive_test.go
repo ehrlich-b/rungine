@@ -243,6 +243,53 @@ func TestArchiveRefusalDoesNotRegister(t *testing.T) {
 	}
 }
 
+func TestArchiveZIPSpecialDirectoryRefusal(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode os.FileMode
+	}{
+		{"symlink", os.ModeSymlink | 0777},
+		{"fifo", os.ModeNamedPipe | 0600},
+		{"socket", os.ModeSocket | 0600},
+		{"device", os.ModeDevice | os.ModeCharDevice | 0600},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inst := &Installer{installDir: t.TempDir()}
+			dest := filepath.Join(inst.installDir, "test-engine")
+			if err := os.Mkdir(dest, 0755); err != nil {
+				t.Fatal(err)
+			}
+			archive := archiveFixture(t, "zip", []archiveFixtureEntry{
+				{name: "config.toml", body: "ID = 'injected'\nName = 'Injected'\n"},
+				{name: "engine", body: "uciok\n"},
+				{name: "special/", mode: tc.mode},
+			})
+			zr, err := zip.OpenReader(archive)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mode := zr.File[2].Mode()
+			if err := zr.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if !mode.IsDir() || mode.Type() != tc.mode.Type()|os.ModeDir {
+				t.Fatalf("fixture lost special type on directory: %v", mode)
+			}
+			path, err := extractArchive(archive, dest, "engine", "zip", archiveLimits{64, 128, 4})
+			if !errors.Is(err, ErrInvalidArchive) || path != "" {
+				t.Fatalf("special directory accepted: %q, %v", path, err)
+			}
+			assertArchiveEmpty(t, dest)
+			if got, err := inst.ListInstalled(); err != nil || len(got) != 0 {
+				t.Fatalf("partially registered engine: %v, %v", got, err)
+			}
+			if _, err := inst.GetInstalled("test-engine"); !errors.Is(err, ErrEngineNotFound) {
+				t.Fatalf("partial config: %v", err)
+			}
+		})
+	}
+}
+
 func TestArchiveRefusalPreservesInstalledEngine(t *testing.T) {
 	for _, format := range []string{"zip", "tar", "tar.gz"} {
 		t.Run(format, func(t *testing.T) {
