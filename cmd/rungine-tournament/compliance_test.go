@@ -4,12 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"rungine/internal/chess"
+	"rungine/internal/live"
+	"rungine/internal/tournament"
 	"rungine/internal/uci"
 )
 
@@ -76,5 +81,108 @@ func TestComplianceCLI(t *testing.T) {
 				t.Fatalf("lost engine arguments: %+v", report.Args)
 			}
 		})
+	}
+}
+
+func TestLiveTournamentResume(t *testing.T) {
+	dir := t.TempDir()
+	runner, engine := filepath.Join(dir, "runner"), filepath.Join(dir, "engine")
+	for _, build := range []struct{ out, source string }{{runner, "."}, {engine, "../../internal/uci/testdata/compliance-engine.go"}} {
+		if out, err := exec.Command("go", "build", "-o", build.out, build.source).CombinedOutput(); err != nil {
+			t.Fatalf("build: %v %s", err, out)
+		}
+	}
+	state, liveDir := filepath.Join(dir, "state.json"), filepath.Join(dir, "live")
+	for _, args := range [][]string{
+		{"--engine", "A=" + engine, "--engine", "B=" + engine, "--games", "1", "--max-plies", "2", "--state", state, "--live-dir", liveDir},
+		{"--resume", "--state", state},
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		out, err := exec.CommandContext(ctx, runner, args...).CombinedOutput()
+		cancel()
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(liveDir, "index.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var index struct{ Games []struct{ ID int } }
+	if err := json.Unmarshal(data, &index); err != nil || len(index.Games) != 1 || index.Games[0].ID != 1 {
+		t.Fatalf("resumed index: %s (%v)", data, err)
+	}
+}
+
+func TestLiveTournamentResumeCompletionRetention(t *testing.T) {
+	dir := t.TempDir()
+	runner := filepath.Join(dir, "runner")
+	if out, err := exec.Command("go", "build", "-p", "2", "-o", runner, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v %s", err, out)
+	}
+	statePath, liveDir := filepath.Join(dir, "state.json"), filepath.Join(dir, "live")
+	if err := os.Mkdir(liveDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeJSON := func(path string, value any) {
+		t.Helper()
+		data, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// No engine should start: every game has a durable checkpoint result.
+	state := checkpoint{Version: 1, Args: []string{"--engine", "A=" + runner, "--engine", "B=" + runner, "--games", "66", "--max-plies", "2", "--live-dir", liveDir}, Completed: map[int]savedGame{}}
+	index := live.Index{Version: 1, Retained: live.RetainedGames}
+	for id := 1; id <= 66; id++ {
+		p := tournament.Pairing{GameNumber: id, White: tournament.EngineSpec{Name: "A"}, Black: tournament.EngineSpec{Name: "B"}}
+		pgn := tournament.RenderPGN(tournament.Config{}, &tournament.Result{Outcome: chess.Drawn})
+		state.Completed[id] = savedGame{Pairing: p, Outcome: chess.Drawn, PGN: pgn}
+		if id == 2 {
+			continue
+		} // Already evicted while game 1 was running.
+		snapshot := live.Game{ID: id, State: "finished", Result: "1/2-1/2", PGN: pgn, UpdatedAt: time.Unix(int64(id), 0)}
+		if id == 1 {
+			snapshot.State, snapshot.Result, snapshot.PGN = "running", "*", ""
+		}
+		writeJSON(filepath.Join(liveDir, fmt.Sprintf("game-%d.json", id)), snapshot)
+		index.Games = append(index.Games, live.Summary{ID: id, State: snapshot.State, Result: snapshot.Result, UpdatedAt: snapshot.UpdatedAt})
+	}
+	writeJSON(filepath.Join(liveDir, "index.json"), index)
+	writeJSON(statePath, state)
+	for attempt := 0; attempt < 2; attempt++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		out, err := exec.CommandContext(ctx, runner, "--resume", "--state", statePath).CombinedOutput()
+		cancel()
+		if err != nil {
+			t.Fatalf("resume: %v %s", err, out)
+		}
+		data, err := os.ReadFile(filepath.Join(liveDir, "index.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(data, &index); err != nil {
+			t.Fatal(err)
+		}
+		if len(index.Games) != live.RetainedGames {
+			t.Fatalf("retained %d games", len(index.Games))
+		}
+		indexed := map[int]bool{}
+		for _, game := range index.Games {
+			if game.State != "finished" || game.Result != "1/2-1/2" {
+				t.Fatalf("stale game: %+v", game)
+			}
+			indexed[game.ID] = true
+		}
+		for id := 1; id <= 66; id++ {
+			_, err := os.Stat(filepath.Join(liveDir, fmt.Sprintf("game-%d.json", id)))
+			want := id == 1 || id >= 4
+			if indexed[id] != want || (err == nil) != want {
+				t.Fatalf("attempt %d game %d: indexed=%v file error=%v want=%v", attempt, id, indexed[id], err, want)
+			}
+		}
 	}
 }

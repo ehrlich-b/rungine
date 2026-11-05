@@ -12,7 +12,8 @@ const pgn = '[White "Long White Engine Development Build"]\n[Black "Long Black E
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, 'http://localhost').pathname;
   if (path === '/') { res.setHeader('Content-Type', 'text/html'); res.end('<!doctype html><style>body{margin:0;padding:8px}rungine-viewer{max-width:650px;margin:auto}</style><rungine-viewer></rungine-viewer>'); return; }
-  if (path === '/delayed.pgn') { await new Promise(r => setTimeout(r, 80)); res.end(pgn); return; }
+  if (path === '/pending.pgn') return; // Held until source replacement aborts the fetch.
+  if (path === '/delayed.pgn' || path === '/next.pgn') { await new Promise(r => setTimeout(r, 80)); res.end(pgn); return; }
   try {
     const file = resolve(root, '.' + path);
     assert(file.startsWith(root + sep));
@@ -68,6 +69,20 @@ try {
     await viewer.evaluate(el => { el.setAttribute('src', '/delayed.pgn?new'); el.ply = 2; });
     await viewer.locator('[data-ply="2"]').waitFor();
     report.checks.push({ asset, check: 'new seek during fetch', passed: true });
+    // An unconsumed request belongs to the fetch that was current when sent.
+    for (const replacement of ['fetch', 'inline']) {
+      await viewer.evaluate(el => el.setAttribute('src', '/pending.pgn'));
+      await viewer.locator('[role="status"]').waitFor();
+      await viewer.evaluate((el, replacement) => {
+        el.ply = 3;
+        if (replacement === 'fetch') el.setAttribute('src', '/next.pgn');
+        else { el.removeAttribute('src'); el.pgn = '1. d4 d5 2. c4 e6 *'; }
+      }, replacement);
+      await viewer.locator('.square').first().waitFor();
+      const actual = Number(await viewer.locator('[data-ply]').getAttribute('data-ply'));
+      report.checks.push({ asset, check: `${replacement} replacement discards pending seek`, actual, expected: 0, passed: actual === 0 });
+      await viewer.evaluate(el => el.removeAttribute('src'));
+    }
     if (process.env.VIEWER_SCREENSHOTS === '1' && asset.includes('controller')) {
       for (const plies of [0, 1, 24, 32]) {
         const moves = Array.from({ length: plies }, (_, i) => ['Nf3', 'Nf6', 'Ng1', 'Ng8'][i % 4]).join(' ');

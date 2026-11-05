@@ -9,6 +9,7 @@ import type { parseGame } from './pgn';
 
 export type ViewerSource = { pgn: string; src: string; admitted?: AdmittedPack;
   controlled?: { envelope: GameEnvelope; loadId: number; game: ReturnType<typeof parseGame> } };
+export type ViewerSeek = { ply: number; source: ViewerSource };
 export type ViewerRuntime = {
   position(): { ply: number; fen: string; playing: boolean };
   loadEnvelope(envelope: GameEnvelope, loadId: number): void;
@@ -23,10 +24,10 @@ let instanceCount = 0;
 class RungineViewer extends HTMLElement {
   static observedAttributes = ['pgn', 'src'];
   private source = writable<ViewerSource>({ pgn: '', src: '' });
-  private seek = writable({ ply: 0 });
+  private seek = writable<ViewerSeek>({ ply: 0, source: get(this.source) });
   private line = writable<(EngineLine & { fen: string }) | null>(null);
   /** Seek the loaded game's mainline without reloading its PGN. */
-  set ply(ply: number) { this.seek.set({ ply }); }
+  set ply(ply: number) { this.seek.set({ ply, source: get(this.source) }); }
   /** A line is visible only while its FEN equals the shown position. */
   set analysis(line: (EngineLine & { fen: string }) | null) { this.line.set(line); }
   private preview = writable(true);

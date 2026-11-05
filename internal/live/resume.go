@@ -19,12 +19,34 @@ import (
 // even when the snapshot or index was never published. Older checkpoints store
 // only PGN and scalar results, so rebuild move records from that durable PGN.
 func (f *Feed) reconcile(completed []tournament.GameOutcome) error {
+	// Freeze the retained window before publishing repairs. Game numbers do
+	// not describe completion order, and a repair can evict an older snapshot.
+	// Repair indexed terminal games first without changing that order, then
+	// finish checkpointed games whose indexed snapshots are still running.
 	sort.Slice(completed, func(i, j int) bool { return completed[i].Pairing.GameNumber < completed[j].Pairing.GameNumber })
+	var terminal, pending, missing []tournament.GameOutcome
+	for _, outcome := range completed {
+		summary := f.games[outcome.Pairing.GameNumber]
+		switch {
+		case summary.ID == 0:
+			missing = append(missing, outcome)
+		case summary.State == "finished" || summary.State == "error":
+			terminal = append(terminal, outcome)
+		default:
+			pending = append(pending, outcome)
+		}
+	}
+	// Legacy checkpoints have no completion order for games absent from the
+	// index. Fill only unused retention slots, using the latest game numbers;
+	// never resurrect evicted games at the expense of indexed snapshots.
+	slots := max(0, RetainedGames-len(f.completed)-len(pending))
+	if len(missing) > slots {
+		missing = missing[len(missing)-slots:]
+	}
+	completed = append(terminal, append(missing, pending...)...)
 	for i, outcome := range completed {
 		id := outcome.Pairing.GameNumber
-		if i < len(completed)-RetainedGames && f.games[id].ID == 0 {
-			continue // do not resurrect games outside the retained window
-		}
+		final := i >= len(terminal)
 		// Keep complete snapshots intact: PGN cannot recover analysis depth,
 		// elapsed times, or exact final clocks that were already published.
 		var retained Game
@@ -34,7 +56,7 @@ func (f *Feed) reconcile(completed []tournament.GameOutcome) error {
 			if summary.State == retained.State && summary.Result == retained.Result && summary.Plies == len(retained.Moves) {
 				continue
 			}
-			if err := f.publish(retained, true); err != nil {
+			if err := f.publish(retained, final); err != nil {
 				return fmt.Errorf("restore live game %d: %w", id, err)
 			}
 			continue
@@ -43,7 +65,10 @@ func (f *Feed) reconcile(completed []tournament.GameOutcome) error {
 		if err != nil {
 			return fmt.Errorf("restore live game %d: %w", id, err)
 		}
-		if err := f.publish(g, true); err != nil {
+		if !final {
+			g.UpdatedAt = f.games[id].UpdatedAt
+		}
+		if err := f.publish(g, final); err != nil {
 			return fmt.Errorf("restore live game %d: %w", id, err)
 		}
 	}

@@ -8,9 +8,9 @@
   import EvalBar from '../../../frontend/src/components/EvalBar.svelte';
   import { parseGame } from './pgn';
   import type { EngineLine } from '../../../frontend/src/lib/engineInfo';
-  import type { ViewerSource } from './index';
+  import type { ViewerSeek, ViewerSource } from './index';
   import type { GameEnvelope } from '../../embed/protocol';
-  let { source, host, seekRequest, line, changed, preview }: { source: Writable<ViewerSource>; host: HTMLElement; seekRequest: Writable<{ ply: number }>; line: Writable<(EngineLine & { fen: string }) | null>; changed: () => void; preview: Writable<boolean> } = $props();
+  let { source, host, seekRequest, line, changed, preview }: { source: Writable<ViewerSource>; host: HTMLElement; seekRequest: Writable<ViewerSeek>; line: Writable<(EngineLine & { fen: string }) | null>; changed: () => void; preview: Writable<boolean> } = $props();
   let game = $state<ReturnType<typeof parseGame> | null>(null);
   let error = $state('');
   let loading = $state(false);
@@ -81,7 +81,7 @@
   });
   let clock = $derived(game?.clocks[ply]);
   let elapsed = $derived(game?.times[ply]);
-  let consumedSeek: { ply: number } | undefined;
+  let consumedSeek: ViewerSeek | undefined;
   let tab = $derived(game ? { ...game.tab, currentId: ply ? String(ply) : 'root' } : null);
   function measureWidth(node: HTMLElement) {
     let frame = 0;
@@ -115,8 +115,9 @@
   });
   $effect(() => {
     const request = $seekRequest;
+    const currentSource = $source;
     if (game && request !== consumedSeek) untrack(() => {
-      go(request.ply);
+      if (request.source === currentSource) go(request.ply);
       consumedSeek = request;
     });
   });
