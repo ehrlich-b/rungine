@@ -5,9 +5,9 @@ index 7383d8a..366e122 100644
 @@ -1,4 +1,4 @@
 -//go:build !amd64 || !amd64.v3 || purego || race
 +//go:build (!amd64 || !amd64.v3 || purego || race) && !(wasm && ngn_simd)
- 
+
  package engine
- 
+
 diff --git a/third_party/ngn/engine/ngnn1_kernels_wasm.go b/third_party/ngn/engine/ngnn1_kernels_wasm.go
 new file mode 100644
 index 0000000..141aa1a
@@ -71,9 +71,9 @@ index f1a1777..92f1ac2 100644
 @@ -1,4 +1,4 @@
 -//go:build !amd64 || !amd64.v3 || purego || race
 +//go:build (!amd64 || !amd64.v3 || purego || race) && !(wasm && ngn_simd)
- 
+
  package engine
- 
+
 diff --git a/third_party/ngn/engine/ngnn_compact_kernels_wasm.go b/third_party/ngn/engine/ngnn_compact_kernels_wasm.go
 new file mode 100644
 index 0000000..b71bf65

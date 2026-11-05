@@ -78,7 +78,7 @@
   "patches": [
     {
       "path": "patches/0001-wasm-simd128.patch",
-      "sha256": "72b2e4b79b91ef513dd00da2e34b553d52cd2293f4d5549dc5b18f0e0f55bf43",
+      "sha256": "f280b7b5650d164cce925065bebc7b2d8f7e3fd11fba010c3a1c265f01b44b66",
       "description": "SIMD128 kernels with Go linear memory imported through synchronous wasmimport trampolines; enable with ngn_simd.",
       "base_sha256": {
         "engine/ngnn1_kernels_generic.go": "082e3422d87b739d10a04eec3f6c8bdff148157fe01d3a8df3c5e8490fb97d4e",
@@ -86,7 +86,8 @@
         "engine/ngnn1_kernels_wasm.go": null,
         "engine/ngnn_compact_kernels_wasm.go": null,
         "simd/kernels.c": null
-      }
+      },
+      "serialization": "Blank context lines omit their optional single-space prefix so the patch passes whitespace gates; git apply accepts this form."
     }
   ]
 }
