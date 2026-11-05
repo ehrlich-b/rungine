@@ -81,6 +81,17 @@
   let clock = $derived(game?.clocks[ply]);
   let elapsed = $derived(game?.times[ply]);
   let tab = $derived(game ? { ...game.tab, currentId: ply ? String(ply) : 'root' } : null);
+  function measureWidth(node: HTMLElement) {
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      // Board sizing changes the observed element's height. Defer that write
+      // until the next frame to avoid a ResizeObserver delivery loop in WebKit.
+      frame = requestAnimationFrame(() => { width = node.clientWidth; height = node.clientHeight; });
+    });
+    observer.observe(node);
+    return { destroy() { observer.disconnect(); cancelAnimationFrame(frame); } };
+  }
   $effect(() => {
     const { pgn, src, admitted } = $source;
     const abort = new AbortController();
@@ -143,7 +154,7 @@
   {:else if game && tab}
     <header><div title={`${game.headers.White ?? 'White'} vs ${game.headers.Black ?? 'Black'}`}><strong>{game.headers.White ?? 'White'}</strong><span class="versus"> vs </span><strong>{game.headers.Black ?? 'Black'}</strong></div><span class="result" aria-label="Result">{game.headers.Result ?? '*'}</span></header>
     <div class="meta">{[game.headers.Event, game.headers.Date?.includes('?') ? '' : game.headers.Date?.replaceAll('.', '·')].filter(Boolean).join(' · ')}</div>
-    <div class="board-area" bind:clientWidth={width} bind:clientHeight={height}>
+    <div class="board-area" use:measureWidth>
       <div class="board-row">
         {#if hasEval}<div class="evaluation" aria-label="Evaluation" title="White's advantage"><EvalBar cp={score?.cp ?? null} mate={score?.mate ?? null} mateWinner={score?.mateWinner ?? null} /></div>{/if}
         <Board fen={boardFen} motionFrom={ghost ? '' : motionFrom} animateMove={!ghost && !!motionFrom} {checkSquare} {ghost} lastMove={ply ? tab.nodes[String(ply)].uci : null} size={Math.max(compact ? 4 : 12, Math.min(compact ? 80 : 44, (width - (hasEval ? (compact ? 12 : 32) : 0) - 20) / 8, compact ? (height - 2) / 8 : 80))} />
@@ -170,7 +181,7 @@
 </div>
 
 <style>
-  :global(:host) { display:block; min-width:0; color-scheme:light dark; }
+  :global(:host) { display:block; min-width:0; contain:inline-size; color-scheme:light dark; }
   .viewer { --viewer-surface-1:#fffdf8; --surface-1:var(--viewer-surface-1); --viewer-surface-2:#eeeae1; --surface-2:var(--viewer-surface-2); --viewer-text-primary:#202e2c; --text-primary:var(--viewer-text-primary); --viewer-text-muted:#62726c; --text-muted:var(--viewer-text-muted); --viewer-border:#d6dcd2; --border:var(--viewer-border); --viewer-border-strong:#a6b5a9; --border-strong:var(--viewer-border-strong); --viewer-accent:#176b51; --accent:var(--viewer-accent); --radius-sm:4px; color:var(--text-primary); background:var(--surface-1); border:1px solid var(--border); border-radius:12px; padding:16px; font:14px/1.5 system-ui,sans-serif; box-sizing:border-box; }
   .viewer:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
   header { display:flex; gap:12px; align-items:start; justify-content:space-between; font-size:16px; line-height:1.4; }

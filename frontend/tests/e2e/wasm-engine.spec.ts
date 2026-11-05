@@ -94,6 +94,42 @@ test('UCI options and ranked MultiPV lines use real Wasm', async ({ page }) => {
   expect(scores[1]).toBeGreaterThanOrEqual(scores[2]);
 });
 
+test('completed searches reuse Wasm until an active search is cancelled', async ({ page, context }) => {
+  const loads: string[] = [];
+  context.on('request', request => {
+    if (new URL(request.url()).pathname.endsWith('/ngn.wasm')) loads.push(request.url());
+  });
+  await page.goto('/#/analyze');
+  const result = await page.evaluate(async positions => {
+    const worker = new Worker('/engine/ngn-worker.js');
+    const wait = (command: string, prefix: string) => new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`Timed out: ${command}`)), 15000);
+      worker.onmessage = ({ data }) => {
+        if (data.startsWith(prefix)) { clearTimeout(timer); resolve(data); }
+      };
+      worker.postMessage(command);
+    });
+    try {
+      const moves = [];
+      for (const position of positions) {
+        worker.postMessage(`position fen ${position.fen}`);
+        moves.push(await wait('go depth 3', 'bestmove '));
+      }
+      worker.postMessage('position startpos');
+      await wait('go infinite', 'info depth 1 ');
+      await wait('stop', 'bestmove ');
+      worker.postMessage(`position fen ${positions[0].fen}`);
+      const restarted = await wait('go depth 3', 'bestmove ');
+      return { moves, restarted };
+    } finally { worker.postMessage('quit'); }
+  }, positions);
+  expect(result.moves).toEqual(positions.map(p => `bestmove ${p.bestmove}`));
+  expect(result.restarted).toBe(`bestmove ${positions[0].bestmove}`);
+  // One initial load for all completed searches, then one after cancellation.
+  expect(loads).toHaveLength(2);
+  await test.info().attach('worker-reuse', { body: JSON.stringify({ ...result, loads }), contentType: 'application/json' });
+});
+
 test('stop during loading cancels the pending search', async ({ page }) => {
   await page.route('**/engine/ngn.wasm', route => route.abort());
   await page.goto('/#/analyze');

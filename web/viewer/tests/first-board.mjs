@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { extname, resolve, sep } from 'node:path';
+
+const require = createRequire(new URL('../../../frontend/package.json', import.meta.url));
+const engines = require('@playwright/test');
+const cache = process.env.PLAYWRIGHT_BROWSERS_PATH;
+assert(cache && cache !== '0', 'Set PLAYWRIGHT_BROWSERS_PATH to an existing browser cache; no downloads are performed');
+const root = process.cwd();
+const output = resolve(process.env.FIRST_BOARD_EVIDENCE ?? '../evidence/cross-browser.json');
+const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.pgn': 'text/plain' };
+const server = createServer(async (req, res) => {
+  try {
+    let path = decodeURIComponent(new URL(req.url, 'http://local').pathname);
+    if (path.endsWith('/')) path += 'index.html';
+    const full = resolve(root, '.' + path);
+    assert(full.startsWith(root + sep));
+    const body = await readFile(full);
+    res.writeHead(200, { 'Content-Type': mime[extname(full)] ?? 'application/octet-stream' });
+    res.end(body);
+  } catch { res.writeHead(404); res.end('Missing'); }
+});
+await new Promise(done => server.listen(0, '127.0.0.1', done));
+const origin = `http://127.0.0.1:${server.address().port}`;
+const report = {
+  viewport: { width: 390, height: 844 },
+  fixture: 'web/examples/ngn/index.html',
+  method: 'Navigation start to a complete first board (64 squares, 32 pieces, positive bounds), followed by two animation frames; five fresh browser contexts, local HTTP, browser process reused, no warmup or discarded samples.',
+  scope: 'Five local samples per cached engine; no broad browser performance or strength claim.',
+  cache: resolve(cache), browsers: {},
+};
+let failed = false;
+try {
+  for (const name of ['chromium', 'firefox', 'webkit']) {
+    const executable = engines[name].executablePath();
+    const result = report.browsers[name] = { executable, samplesMs: [] };
+    if (!executable.startsWith(resolve(cache) + sep)) {
+      result.status = 'unsupported'; result.error = 'Executable is outside the requested cache'; failed = true; continue;
+    }
+    try { await access(executable); }
+    catch (error) { result.status = 'missing'; result.error = String(error); failed = true; continue; }
+    let browser;
+    try {
+      browser = await engines[name].launch({ headless: true });
+      result.version = browser.version();
+      for (let sample = 0; sample < 5; sample++) {
+        const context = await browser.newContext({ viewport: report.viewport });
+        try {
+          const page = await context.newPage();
+          const errors = [], external = [];
+          page.on('pageerror', error => errors.push(String(error)));
+          page.on('request', request => { if (!request.url().startsWith(origin)) external.push(request.url()); });
+          await page.addInitScript(() => {
+            const check = () => {
+              const board = document.querySelector('rungine-viewer')?.shadowRoot?.querySelector('.board');
+              if (board?.querySelectorAll('.square').length === 64 && board.querySelectorAll('.piece').length === 32 && board.getBoundingClientRect().width > 0) {
+                requestAnimationFrame(() => requestAnimationFrame(() => { window.__firstBoardMs = performance.now(); }));
+              } else requestAnimationFrame(check);
+            };
+            requestAnimationFrame(check);
+          });
+          await page.goto(origin + '/web/examples/ngn/');
+          await page.waitForFunction(() => Number.isFinite(window.__firstBoardMs), null, { timeout: 15000 });
+          const ms = await page.evaluate(() => window.__firstBoardMs);
+          assert(ms > 0);
+          assert.deepEqual(errors, []); assert.deepEqual(external, []);
+          result.samplesMs.push(ms);
+        } finally { await context.close(); }
+      }
+      result.medianMs = [...result.samplesMs].sort((a, b) => a - b)[2];
+      result.status = 'passed';
+    } catch (error) {
+      result.error = String(error);
+      result.status = name === 'webkit' && /error while loading shared libraries|Host system is missing dependencies/.test(result.error) ? 'unavailable-system-libraries' : 'failed';
+      failed ||= result.status !== 'unavailable-system-libraries';
+    } finally { if (browser) await browser.close(); }
+  }
+} finally {
+  await new Promise(done => server.close(done));
+  await mkdir(resolve(output, '..'), { recursive: true });
+  await writeFile(output, JSON.stringify(report, null, 2) + '\n');
+  console.log(JSON.stringify(report, null, 2));
+}
+if (failed) process.exitCode = 1;

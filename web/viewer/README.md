@@ -60,6 +60,25 @@ on the NGN example itself and captures it at desktop and phone sizes in both
 system themes. Missing or altered scores fail verification. Without `--ngn`,
 the browser suite exercises the separate demonstration and special-move fixtures.
 
+The browser checks support Chromium, Firefox and WebKit through Playwright's
+installed browser cache. Set `PLAYWRIGHT_BROWSERS_PATH` to that cache; these
+commands never download a browser. Run from the repository root, choosing a
+separate evidence directory for each engine:
+
+```sh
+VIEWER_EVIDENCE=../evidence/firefox/viewer node web/viewer/tests/browser.mjs --browser=firefox
+VIEWER_EVIDENCE=../evidence/firefox/viewer node web/viewer/tests/browser.mjs --browser=firefox --ngn
+node web/viewer/tests/first-board.mjs
+```
+
+Repeat the first two commands with `--browser=chromium` or `--browser=webkit`.
+The first-board check writes `../evidence/cross-browser.json` (override with
+`FIRST_BOARD_EVIDENCE`). At 390 px it measures five fresh contexts per available
+cached engine, from navigation start to a complete board followed by two
+animation frames. It records every sample, the median, the browser version,
+and missing or unsupported inputs. These local samples make no broad browser
+performance claim.
+
 The board, piece drawing, evaluation bar and move list are the same Svelte
 components used by the desktop app. The viewer adapter supplies a main-line
 analysis tree without importing the desktop bridge or workspace store.

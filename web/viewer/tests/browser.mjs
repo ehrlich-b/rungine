@@ -5,7 +5,9 @@ import { resolve, extname, sep } from 'node:path';
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 const require = createRequire(new URL('../../../frontend/package.json', import.meta.url));
-const { chromium } = require('@playwright/test');
+const browsers = require('@playwright/test');
+const browserName = process.argv.find(arg => arg.startsWith('--browser='))?.slice('--browser='.length) ?? 'chromium';
+assert(['chromium', 'firefox', 'webkit'].includes(browserName), `Unknown browser: ${browserName}`);
 const root = process.cwd();
 const output = resolve(process.env.VIEWER_EVIDENCE ?? '../evidence/browser');
 await mkdir(output, { recursive: true });
@@ -35,8 +37,8 @@ try {
   // Keep Chromium's Unix socket below its path limit even with a long TMPDIR.
   browserTmp = await mkdtemp('/work/cache/rungine-browser-');
   process.env.TMPDIR = browserTmp;
-  // The shared cache's installed Chromium is used explicitly; no browser download.
-  browser = await chromium.launch({ headless: true, executablePath: '/work/cache/ms-playwright/chromium-1248/chrome-linux64/chrome', args: ['--no-sandbox'] });
+  // Playwright resolves the selected engine from PLAYWRIGHT_BROWSERS_PATH.
+  browser = await browsers[browserName].launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
   page.on('pageerror', e => report.errors.push(String(e)));
   page.on('dialog', d => { report.dialogs.push(d.type()); d.dismiss(); });
@@ -267,7 +269,7 @@ try {
   assert.deepEqual(report.errors, []);
   assert.deepEqual(report.externalRequests, []);
   assert.deepEqual(report.dialogs, []);
-  report.chromium = browser.version();
+  report.browser = { name: browserName, version: browser.version() };
   console.log(JSON.stringify(report, null, 2));
   await writeFile(resolve(output, ngn ? 'ngn-replay.json' : 'browser.json'), JSON.stringify(report, null, 2) + '\n');
 } finally {

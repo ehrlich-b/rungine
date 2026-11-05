@@ -138,10 +138,13 @@ Wails move service is absent. Native analysis engine controls remain available.
 
 ```sh
 npm run build --prefix frontend
-RUNGINE_PREVIEW=1 PLAYWRIGHT_BROWSERS_PATH=/work/cache/ms-playwright npm run test:e2e --prefix frontend -- wasm-engine.spec.ts browser-analysis.spec.ts browser-screenshots.spec.ts game-replay.spec.ts --workers=2
+PLAYWRIGHT_BROWSERS_PATH=/path/to/browser-cache npm run test:e2e --prefix frontend -- wasm-engine.spec.ts game-replay.spec.ts browser-tournament.spec.ts --workers=2
 ```
 
-The worker tests run actual Go WASM in Chromium and assert exact bestmoves
+Playwright defines Chromium, Firefox and WebKit projects. Add `--project=firefox`
+or `--project=webkit` to select one; no browser is downloaded by the test command.
+These specs use the development server, including module imports for the
+tournament ending checks. The worker tests run actual Go WASM and assert exact bestmoves
 for three fixed FENs: both colors' back-rank mates and a forced check evasion.
 They also check cancellation during search and startup, and restarting.
 Browser tests use no Wails backend or mocked engine; replay tests use stored
