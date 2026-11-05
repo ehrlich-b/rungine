@@ -1,0 +1,10 @@
+[
+ {"white":"Alpha","black":"Beta","result":"1-0"},
+ {"white":"Beta","black":"Alpha","result":"1/2-1/2"},
+ {"white":"Alpha","black":"Gamma","result":"0-1"},
+ {"white":"Gamma","black":"Beta","result":"1-0"},
+ {"white":"Beta","black":"Gamma","result":"0-1"},
+ {"white":"Alpha","black":"Gamma","result":"1/2-1/2"},
+ {"white":"Delta","black":"Epsilon","result":"1/2-1/2"},
+ {"white":"Unplayed","black":"Alpha","result":"*"}
+]

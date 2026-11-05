@@ -1,67 +1,179 @@
 import { Chess } from 'chess.js';
 
-export type Player = { id: number; name: string; movetime: number };
-export type Game = { white: string; black: string; whiteId: number; blackId: number; result: string; reason: string; pgn: string };
+export type Player = { id: number; name: string; options?: Record<string, string | number> };
+export type Opening = { name: string; fen: string; moves: string[] };
+export type Score = { cp?: number; mate?: number };
+export type MoveRecord = { side: 'w' | 'b'; uci: string; san: string; elapsed: number; clockAfter: number; score?: Score };
+export type Game = { number: number; white: string; black: string; whiteId: number; blackId: number; result: string; reason: string; pgn: string; opening: Opening; moves: MoveRecord[]; clocks: { w: number; b: number } };
+export type TournamentConfig = {
+  format: 'match' | 'round-robin' | 'gauntlet'; gamesPerPair: number; initial: number; increment: number;
+  parallel: number; openings: Opening[]; resignScore: number; resignMoves: number; drawScore: number; drawMoves: number; drawMinPly: number;
+};
+export const defaultParallel = () => Math.max(1, (navigator.hardwareConcurrency || 2) - 1);
+export function defaultConfig(): TournamentConfig {
+  return { format: 'round-robin', gamesPerPair: 2, initial: 60000, increment: 100, parallel: defaultParallel(), openings: [], resignScore: 600, resignMoves: 3, drawScore: 20, drawMoves: 8, drawMinPly: 80 };
+}
+export type Pairing = { number: number; white: Player; black: Player; opening: Opening };
+export function schedule(players: Player[], config: TournamentConfig): Pairing[] {
+  if (players.length < 2 || players.length > 8 || new Set(players.map(p => p.id)).size !== players.length || players.some(p => !p.name.trim()) || new Set(players.map(p => p.name)).size !== players.length) throw new Error('Choose 2–8 players with unique names.');
+  if (config.format === 'match' && players.length !== 2) throw new Error('A match needs two players.');
+  for (const v of [config.gamesPerPair, config.parallel]) if (!Number.isInteger(v) || v < 1) throw new Error('Games and parallel games must be positive integers.');
+  if (config.gamesPerPair % 2) throw new Error('Use an even number of games for paired colors.');
+  if (!Number.isFinite(config.initial) || config.initial <= 0 || !Number.isFinite(config.increment) || config.increment < 0) throw new Error('Choose a positive clock and a nonnegative increment.');
+  for (const v of [config.resignScore, config.resignMoves, config.drawScore, config.drawMoves, config.drawMinPly]) if (!Number.isInteger(v) || v < 0) throw new Error('Adjudication values must be nonnegative integers.');
+  const out: Pairing[] = [];
+  for (let a = 0; a < players.length - 1; a++) for (let b = a + 1; b < players.length; b++) {
+    if (config.format === 'gauntlet' && a !== 0) continue;
+    for (let n = 0; n < config.gamesPerPair; n++) {
+      const opening = config.openings[Math.floor(out.length / 2) % config.openings.length] ?? { name: 'Start position', fen: new Chess().fen(), moves: [] };
+      // Validate all book positions before allocating any workers.
+      const chess = new Chess(opening.fen); for (const m of opening.moves) chess.move(m);
+      out.push({ number: out.length + 1, white: players[n % 2 ? b : a], black: players[n % 2 ? a : b], opening });
+    }
+  }
+  return out;
+}
+
+// Preserve setup tags when names contain escaped quotes unsupported by chess.js.
+export function loadGamePgn(chess: Chess, pgn: string) {
+  chess.loadPgn(pgn.replace(/^\[(?!FEN |SetUp |Result )[^\n]*\]\r?\n/gm, ''));
+}
+export function parseOpenings(text: string, format: 'epd' | 'pgn'): Opening[] {
+  const out: Opening[] = [];
+  if (format === 'epd') {
+    for (const line of text.split(/\r?\n/).filter(l => l.trim() && !l.trim().startsWith('#'))) {
+      const fields = line.trim().split(/\s+/);
+      const fen = fields.slice(0, 4).join(' ') + ' 0 1';
+      const c = new Chess(fen);
+      out.push({ name: line.match(/\bid\s+"([^"]+)"/)?.[1] ?? `Opening ${out.length + 1}`, fen: c.fen(), moves: [] });
+    }
+  } else {
+    for (const game of text.trim().split(/\n\s*\n(?=\[)|(?=\[Event\s)/).filter(s => s.trim())) {
+      const c = new Chess(); loadGamePgn(c, game);
+      const history = c.history({ verbose: true });
+      out.push({ name: `Opening ${out.length + 1}`, fen: history[0]?.before ?? c.fen(), moves: history.map(m => m.from + m.to + (m.promotion ?? '')) });
+    }
+  }
+  if (!out.length) throw new Error('No openings found.');
+  return out;
+}
+
+export class Adjudicator {
+  resign = { w: 0, b: 0 }; draw = 0;
+  constructor(private config: TournamentConfig) {}
+  observe(side: 'w' | 'b', score: Score | undefined, ply: number): string | undefined {
+    const c = this.config;
+    const losing = c.resignScore > 0 && (score?.mate !== undefined ? score.mate < 0 : score?.cp !== undefined && score.cp <= -c.resignScore);
+    if (losing) this.resign[side]++; else if (score) this.resign[side] = 0;
+    if (score?.mate === undefined && score?.cp !== undefined && Math.abs(score.cp) <= c.drawScore) this.draw++; else this.draw = 0;
+    if (c.resignMoves > 0 && (this.resign.w >= c.resignMoves || this.resign.b >= c.resignMoves)) return 'Resignation';
+    if (c.drawMoves > 0 && this.draw >= c.drawMoves && ply >= c.drawMinPly) return 'Draw adjudication';
+    return undefined;
+  }
+}
 
 class Engine {
   worker = new Worker(`${import.meta.env.BASE_URL}engine/ngn-worker.js`);
-  async command(command: string, match: RegExp, timeout = 15000): Promise<string> {
+  async command(command: string, match: RegExp, timeout = 15000, info?: (line: string) => void): Promise<string> {
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { cleanup(); reject(new Error('Engine timed out')); }, timeout);
-      const cleanup = () => { clearTimeout(timer); this.worker.removeEventListener('message', message); this.worker.removeEventListener('error', error); };
-      const message = (e: MessageEvent) => { for (const line of String(e.data).split('\n')) if (match.test(line)) { cleanup(); resolve(line); return; } };
-      const error = () => { cleanup(); reject(new Error('Engine failed')); };
-      this.worker.addEventListener('message', message); this.worker.addEventListener('error', error);
-      this.worker.postMessage(command);
+      const cleanup = () => { clearTimeout(timer); this.worker.removeEventListener('message', message); this.worker.removeEventListener('error', error); this.worker.removeEventListener('messageerror', error); };
+      const fail = (why: string) => { cleanup(); reject(new Error(why)); };
+      const timer = setTimeout(() => fail('Time forfeit'), timeout);
+      const error = () => fail('Engine failure');
+      const message = (e: MessageEvent) => {
+        if (typeof e.data !== 'string') { if (e.data?.error) fail('Engine failure'); return; }
+        for (const line of e.data.split('\n')) {
+          if (/^info string .*([Ff]ail|[Ee]rror)/.test(line)) { fail('Engine failure'); return; }
+          info?.(line);
+          if (match.test(line)) { cleanup(); resolve(line); return; }
+        }
+      };
+      this.worker.addEventListener('message', message); this.worker.addEventListener('error', error); this.worker.addEventListener('messageerror', error);
+      try { this.worker.postMessage(command); } catch { fail('Engine failure'); }
     });
   }
-  async init() {
-    await this.command('uci', /^uciok/);
-    await this.command('isready', /^readyok/);
+  async init(player: Player) {
+    try { await this.command('uci', /^uciok/); } catch { throw new Error('Engine failure'); }
+    for (const [name, value] of Object.entries(player.options ?? {})) this.worker.postMessage(`setoption name ${name} value ${value}`);
+    this.worker.postMessage('ucinewgame');
+    try { await this.command('isready', /^readyok/); } catch { throw new Error('Engine failure'); }
   }
   close() { this.worker.terminate(); }
 }
-
-// chess.js emits header values verbatim; PGN strings require escaping these characters.
-function pgnName(name: string): string {
-  return name.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]/g, ' ');
+function pgnName(name: string): string { return name.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]/g, ' '); }
+function clock(ms: number) {
+  const n = Math.max(0, Math.round(ms));
+  return `${Math.floor(n / 3600000)}:${String(Math.floor(n / 60000) % 60).padStart(2, '0')}:${(n % 60000 / 1000).toFixed(3).padStart(6, '0')}`;
 }
-
-// chess.js does not parse escaped quotes in headers. Replay needs only movetext.
-export function loadGamePgn(chess: Chess, pgn: string) {
-  chess.loadPgn(pgn.replace(/^\[[^\n]*\]\r?\n/gm, ''));
-}
-
 export function gameReason(chess: Chess): string {
   return chess.isCheckmate() ? 'Checkmate' : chess.isStalemate() ? 'Stalemate' : chess.isThreefoldRepetition() ? 'Repetition' : chess.isDrawByFiftyMoves() ? 'Fifty-move rule' : 'Insufficient material';
 }
-
-export async function runTournament(players: Player[], gamesPerPair: number, update: (games: Game[], current: string) => void) {
-  const engines = players.map(() => new Engine());
-  const games: Game[] = [];
+async function play(pair: Pairing, config: TournamentConfig): Promise<Game> {
+  const chess = new Chess(pair.opening.fen);
+  for (const move of pair.opening.moves) chess.move(move);
+  const clocks = { w: config.initial, b: config.initial }, engines: Partial<Record<'w' | 'b', Engine>> = {};
+  const moves: MoveRecord[] = [], arbiter = new Adjudicator(config);
+  let result = '*', reason = '', side: 'w' | 'b' = 'w';
   try {
-    await Promise.all(engines.map((e) => e.init()));
-    for (let a = 0; a < players.length; a++) for (let b = a + 1; b < players.length; b++) for (let n = 0; n < gamesPerPair; n++) {
-      const white = n % 2 ? b : a, black = n % 2 ? a : b;
-      const chess = new Chess();
-      chess.setHeader('Event', 'Rungine tournament'); chess.setHeader('White', pgnName(players[white].name)); chess.setHeader('Black', pgnName(players[black].name));
-      update([...games], `${players[white].name} vs ${players[black].name}`);
-      while (!chess.isGameOver()) {
-        const player = chess.turn() === 'w' ? white : black;
-        const engine = engines[player];
-        const ms = players[player].movetime;
-        engine.worker.postMessage(`position fen ${chess.fen()}`);
-        const response = await engine.command(`go movetime ${ms}`, /^bestmove\s/, ms + 15000);
-        const uci = response.split(/\s+/)[1];
-        try { chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] }); }
-        catch { throw new Error(`Illegal engine move: ${uci}`); }
+    // Initialization failures forfeit only this game, against the failing side.
+    for (const s of ['w', 'b'] as const) { side = s; engines[s] = new Engine(); await engines[s]!.init(s === 'w' ? pair.white : pair.black); }
+    while (!chess.isGameOver()) {
+      side = chess.turn(); const engine = engines[side]!;
+      // History is needed for threefold repetition inside the engine as well.
+      const allMoves = [...pair.opening.moves, ...moves.map(m => m.uci)];
+      engine.worker.postMessage(`position fen ${pair.opening.fen}${allMoves.length ? ' moves ' + allMoves.join(' ') : ''}`);
+      let score: Score | undefined;
+      const start = performance.now();
+      let response: string;
+      try {
+        response = await engine.command(`go wtime ${Math.max(1, Math.floor(clocks.w))} btime ${Math.max(1, Math.floor(clocks.b))} winc ${config.increment} binc ${config.increment}`, /^bestmove\s/, clocks[side], line => {
+          if (/\bmultipv\s+(?!1\b)/.test(line)) return;
+          const match = line.match(/\bscore (cp|mate) (-?\d+)(?!\d)/);
+          if (match) score = { [match[1]]: Number(match[2]) };
+        });
+      } catch (e) { clocks[side] = Math.max(0, clocks[side] - (performance.now() - start)); throw e; }
+      const elapsed = performance.now() - start;
+      clocks[side] -= elapsed;
+      if (clocks[side] <= 0) { clocks[side] = 0; throw new Error('Time forfeit'); }
+      clocks[side] += config.increment;
+      const uci = response.split(/\s+/)[1];
+      let san: string;
+      try {
+        if (!/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(uci)) throw new Error();
+        san = chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] }).san;
+      } catch { throw new Error('Illegal move'); }
+      moves.push({ side, uci, san, elapsed, clockAfter: clocks[side], score });
+      chess.setComment(`[%clk ${clock(clocks[side])}] [%emt ${(elapsed / 1000).toFixed(6)}]`);
+      const adjudication = arbiter.observe(side, score, pair.opening.moves.length + moves.length);
+      if (!chess.isGameOver() && adjudication) {
+        reason = adjudication;
+        result = reason === 'Draw adjudication' ? '1/2-1/2' : arbiter.resign.w >= config.resignMoves ? '0-1' : '1-0';
+        break;
       }
-      const reason = gameReason(chess);
-      const result = chess.isCheckmate() ? (chess.turn() === 'w' ? '0-1' : '1-0') : '1/2-1/2';
-      chess.setHeader('Result', result);
-      games.push({ white: players[white].name, black: players[black].name, whiteId: players[white].id, blackId: players[black].id, result, reason, pgn: chess.pgn() });
-      update([...games], '');
     }
-    return games;
-  } finally { engines.forEach(e => e.close()); }
+    if (result === '*') { reason = gameReason(chess); result = chess.isCheckmate() ? (chess.turn() === 'w' ? '0-1' : '1-0') : '1/2-1/2'; }
+  } catch (e) {
+    reason = e instanceof Error ? e.message : 'Engine failure';
+    if (reason !== 'Time forfeit' && reason !== 'Illegal move') reason = 'Engine failure';
+    result = side === 'w' ? '0-1' : '1-0';
+  } finally { engines.w?.close(); engines.b?.close(); }
+  chess.setHeader('Event', 'Rungine tournament'); chess.setHeader('Round', String(pair.number));
+  chess.setHeader('White', pgnName(pair.white.name)); chess.setHeader('Black', pgnName(pair.black.name));
+  chess.setHeader('Opening', pgnName(pair.opening.name)); chess.setHeader('Result', result); chess.setHeader('Termination', reason);
+  chess.setHeader('TimeControl', `${config.initial / 1000}+${config.increment / 1000}`);
+  return { number: pair.number, white: pair.white.name, black: pair.black.name, whiteId: pair.white.id, blackId: pair.black.id, result, reason, pgn: chess.pgn(), opening: pair.opening, moves, clocks };
+}
+export async function runTournament(players: Player[], config: TournamentConfig, update: (games: Game[], current: string) => void) {
+  // Snapshot user input: editing names after completion never rewrites a result.
+  config = structuredClone(config);
+  const pairs = schedule(structuredClone(players), config);
+  const games: Game[] = [], active = new Map<number, string>(); let cursor = 0;
+  const notify = () => update([...games].sort((a, b) => a.number - b.number), `${active.size} playing · ${cursor - active.size}/${pairs.length} finished`);
+  await Promise.all(Array.from({ length: Math.min(config.parallel, pairs.length) }, async () => {
+    while (cursor < pairs.length) {
+      const pair = pairs[cursor++]; active.set(pair.number, `${pair.white.name} – ${pair.black.name}`); notify();
+      const game = await play(pair, config); games.push(game); active.delete(pair.number); notify();
+    }
+  }));
+  return games.sort((a, b) => a.number - b.number);
 }

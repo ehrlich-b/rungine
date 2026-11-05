@@ -141,3 +141,28 @@ contains chess.js (BSD-2-Clause) and Svelte (MIT); its notices accompany the
 bundle. The browser engine under [third_party/ngn](third_party/ngn) is
 GPL-3.0-only, with source and training-data attribution alongside it. See
 [NOTICE](NOTICE) for the boundary and details.
+
+### Browser tournaments
+
+The browser Tournaments page runs local ngn engines with sudden-death clocks
+and an increment, entered in seconds. Match uses two players; round robin plays
+each pair; gauntlet pits the first player against the field. Games per pair is
+even: every opening is repeated with colors reversed. Parallel games defaults
+to the number of logical processors minus one, with a minimum of one. Each game
+owns two workers and releases them when it finishes, including forfeits.
+
+Load EPD positions or PGN opening lines before starting. EPD operations are
+ignored except the optional `id`; PGN setup FENs and mainline moves are preserved.
+Search time is charged against the moving side's clock; only a surviving move
+earns increment. An illegal move or engine failure forfeits that game, and the
+remaining schedule continues. PGN exports include setup, termination, time
+control, remaining clocks (`%clk`) and elapsed move times (`%emt`).
+
+Adjudication follows the Go arbiter: resign counts losing scores on each side's
+own moves (negative mate scores count as losing); missing scores preserve that
+side's resign streak. Draw counts consecutive plies with a reported centipawn
+score inside the threshold, after the minimum ply; missing or mate scores reset
+the draw streak. Zero moves disables either rule. Standings report W/D/L,
+points, score percentage and Elo difference against opponents played, with the
+same trinomial 95% interval and ±800 Elo cap as the Go scoring package. Results
+retain their original player names when the next tournament's roster is edited.

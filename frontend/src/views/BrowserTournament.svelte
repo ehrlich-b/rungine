@@ -1,37 +1,64 @@
 <script lang="ts">
   import { Chess } from 'chess.js';
   import Board from '../components/Board.svelte';
-  import { runTournament, loadGamePgn, type Game, type Player } from '../lib/browserTournament';
-  let players = $state<Player[]>([{ id: 1, name: 'ngn · fast', movetime: 10 }, { id: 2, name: 'ngn · steady', movetime: 50 }]);
-  let nextId = 3;
-  let count = $state(2); let running = $state(false); let current = $state(''); let error = $state('');
+  import { runTournament, loadGamePgn, parseOpenings, defaultConfig, type Game, type Player } from '../lib/browserTournament';
+  import { buildStandings } from '../lib/tournamentScoring';
+  let players = $state<Player[]>([{ id: 1, name: 'ngn · Challenger' }, { id: 2, name: 'ngn · Reference' }]);
+  let roster = $state<Player[]>([]); let nextId = 3;
+  let config = $state(defaultConfig()); let seconds = $state(60); let increment = $state(0.1);
+  let running = $state(false); let current = $state(''); let error = $state(''); let openingFile = $state('Start position');
   let games = $state<Game[]>([]); let showAll = $state(false); let selected = $state(-1); let ply = $state(0);
-  let replay = $derived.by(() => { const c = new Chess(); if (selected >= 0) loadGamePgn(c, games[selected].pgn); const moves = c.history(); c.reset(); for (const m of moves.slice(0, ply)) c.move(m); return { fen: c.fen(), moves }; });
-  let standings = $derived(players.map(p => { let points = 0, played = 0; for (const g of games) { if (g.whiteId !== p.id && g.blackId !== p.id) continue; played++; points += g.result === '1/2-1/2' ? 0.5 : ((g.whiteId === p.id) === (g.result === '1-0') ? 1 : 0); } return { ...p, played, points }; }).sort((a,b) => b.points-a.points));
-  async function start() { error = ''; games = []; showAll = false; selected = -1; running = true; try { await runTournament(players, count, (g, c) => { games = g; current = c; }); } catch (e) { error = String(e); } finally { running = false; current = ''; } }
-  function download(g: Game, i: number) { const url = URL.createObjectURL(new Blob([g.pgn], {type:'application/x-chess-pgn'})); const a = document.createElement('a'); a.href = url; a.download = `game-${i+1}.pgn`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
+  let replay = $derived.by(() => {
+    const c = new Chess(); if (selected >= 0) loadGamePgn(c, games[selected].pgn);
+    const moves = c.history({ verbose: true }), root = moves[0]?.before ?? c.fen();
+    return { fen: ply ? moves[ply - 1].after : root, moves };
+  });
+  let standingPlayers = $derived([...roster, ...players.filter(p => !roster.some(r => r.id === p.id))]);
+  let standings = $derived(buildStandings(standingPlayers, games));
+  let valid = $derived(players.length >= 2 && players.length <= 8 && (config.format !== 'match' || players.length === 2) && players.every(p => p.name.trim()) && new Set(players.map(p => p.name)).size === players.length && Number.isInteger(config.gamesPerPair) && config.gamesPerPair > 0 && config.gamesPerPair <= 100 && config.gamesPerPair % 2 === 0 && Number.isInteger(config.parallel) && config.parallel > 0 && seconds > 0 && increment >= 0);
+  async function start() {
+    error = ''; games = []; roster = players.map(p => ({ ...p })); showAll = false; selected = -1; running = true;
+    try { await runTournament($state.snapshot(players), { ...$state.snapshot(config), initial: seconds * 1000, increment: increment * 1000 }, (g, c) => { games = g; current = c; }); }
+    catch (e) { error = String(e); } finally { running = false; current = ''; }
+  }
+  async function openings(event: Event) {
+    const file = (event.target as HTMLInputElement).files?.[0]; if (!file) return;
+    try { const parsed = parseOpenings(await file.text(), file.name.toLowerCase().endsWith('.epd') ? 'epd' : 'pgn'); config.openings = parsed; openingFile = `${file.name} · ${parsed.length} openings`; error = ''; }
+    catch { error = 'Could not read openings. Use legal EPD positions or PGN games.'; }
+  }
+  function download(content: string, filename: string) {
+    const url = URL.createObjectURL(new Blob([content], { type: 'application/x-chess-pgn' })); const a = document.createElement('a');
+    a.href = url; a.download = filename; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 </script>
 <section class="page">
-  <header><h1>Tournaments</h1><p>Set up a match or round robin and follow the results.</p></header>
+  <header><h1>Tournaments</h1><p>Who scores best at the same clock?</p></header>
   <div class="layout">
-    <div class="setup"><h2>Players</h2>
+    <div class="setup"><h2>Players <span>{players.length}/8</span></h2>
+      {#if !players.length}<p>Add two players to begin.</p>{/if}
       {#each players as player, i}
-        <div class="player"><label>Name <input bind:value={player.name} disabled={running} /></label><label>Time per move (ms) <input type="number" min="10" max="10000" bind:value={player.movetime} disabled={running} /></label><button disabled={running || players.length <= 2} onclick={() => players = players.filter((_, n) => n !== i)}>Remove</button></div>
+        <div class="player"><span>{i + 1}</span><label>Name <input bind:value={player.name} disabled={running} /></label><button aria-label={`Remove player ${i + 1}`} disabled={running} onclick={() => players = players.filter((_, n) => n !== i)}>Remove</button></div>
       {/each}
-      <button disabled={running || players.length >= 8} onclick={() => players = [...players, {id: nextId++, name: `ngn ${players.length + 1}`, movetime: 10}]}>Add player</button>
-      <div class="controls"><label>Games per pair <input type="number" min="1" max="20" bind:value={count} disabled={running}/></label></div>
-      <button class="primary" disabled={running || !Number.isInteger(count) || count < 1 || count > 20 || players.some(p => !p.name.trim() || !Number.isInteger(p.movetime) || p.movetime < 10 || p.movetime > 10000) || new Set(players.map(p => p.name)).size !== players.length} onclick={start}>Start tournament</button>
+      <button disabled={running || players.length >= 8} onclick={() => players = [...players, { id: nextId++, name: `ngn · Player ${nextId - 1}` }]}>Add player</button>
+      <div class="controls"><label>Format <select aria-label="Format" bind:value={config.format} disabled={running}><option value="match">Match</option><option value="round-robin">Round robin</option><option value="gauntlet">Gauntlet</option></select></label><label>Games per pair <input type="number" min="2" max="100" step="2" bind:value={config.gamesPerPair} disabled={running}/></label></div>
+      {#if config.format === 'gauntlet'}<p class="hint">Player 1 faces every opponent.</p>{/if}
+      <div class="controls"><label>Clock (seconds) <input type="number" min="0.001" step="0.1" bind:value={seconds} disabled={running}/></label><label>Increment (seconds) <input type="number" min="0" step="0.01" bind:value={increment} disabled={running}/></label><label>Parallel games <input type="number" min="1" bind:value={config.parallel} disabled={running}/></label></div>
+      <label>Openings (EPD or PGN) <input type="file" accept=".epd,.pgn" onchange={openings} disabled={running}/></label><p class="hint">{openingFile} · paired colors</p>
+      {#if config.openings.length}<button disabled={running} onclick={() => { config.openings = []; openingFile = 'Start position'; }}>Clear openings</button>{/if}
+      <details><summary>Adjudication</summary><p class="hint">Zero moves disables the rule.</p><div class="controls"><label>Resign threshold (cp) <input type="number" min="0" bind:value={config.resignScore} disabled={running}/></label><label>Resign own moves <input type="number" min="0" bind:value={config.resignMoves} disabled={running}/></label></div><div class="controls"><label>Draw threshold (cp) <input type="number" min="0" bind:value={config.drawScore} disabled={running}/></label><label>Draw plies <input type="number" min="0" bind:value={config.drawMoves} disabled={running}/></label><label>Draw minimum ply <input type="number" min="0" bind:value={config.drawMinPly} disabled={running}/></label></div></details>
+      <button class="primary" disabled={running || !valid} onclick={start}>{running ? 'Playing…' : 'Start tournament'}</button>
       {#if error}<p role="alert">{error}</p>{/if}
     </div>
-    <div class="results"><h2>Standings</h2><p aria-live="polite">{games.length} games completed{#if running} · {current || 'Preparing engines'}{/if}</p>
-      <table><thead><tr><th>Player</th><th>Played</th><th>Points</th></tr></thead><tbody>{#each standings as p}<tr><td>{p.name}</td><td>{p.played}</td><td>{p.points}</td></tr>{/each}</tbody></table>
+    <div class="results"><div class="title"><h2>Standings</h2>{#if games.length}<button onclick={() => download(games.map(g => g.pgn).join('\n\n'), 'tournament.pgn')}>Export all</button>{/if}</div><p aria-live="polite">{games.length} games completed{#if running} · {current || 'Preparing engines'}{/if}</p>
+      <div class="table-wrap"><table><thead><tr><th>Player</th><th>W/D/L</th><th>Score</th><th>Elo Δ <small>95% interval</small></th></tr></thead><tbody>{#each standings as p}<tr><td title={p.name}>{p.name}</td><td>{p.wins}/{p.draws}/{p.losses}</td><td>{p.points} <small>{(p.score * 100).toFixed(0)}%</small></td><td>{#if p.played}{p.elo[1].toFixed(1)}<small>[{p.elo[0].toFixed(1)}, {p.elo[2].toFixed(1)}]</small>{:else}—{/if}</td></tr>{/each}</tbody></table></div>
+      <p class="hint">Elo difference against opponents played.</p>
       <h2>Games</h2>{#if games.length === 0}<p>No games yet.</p>{/if}
-      {#each (showAll ? games : games.slice(0, 8)) as game, i}<div class="game"><button onclick={() => { selected = i; ply = 0; }}>{i+1}. {game.white} – {game.black} · {game.result} · {game.reason}</button><button onclick={() => download(game, i)}>PGN</button></div>{/each}
-      {#if games.length > 8 && !showAll}<button onclick={() => showAll = true}>+{games.length - 8} more</button>{/if}
-      {#if selected >= 0}<div class="replay"><h2>Game {selected + 1}</h2><Board fen={replay.fen} size={36}/><p>Move {ply} / {replay.moves.length}</p><button disabled={ply === 0} onclick={() => ply--}>Previous</button> <button disabled={ply === replay.moves.length} onclick={() => ply++}>Next</button><p>{replay.moves.join(' ')}</p></div>{/if}
+      {#each (showAll ? games : games.slice(0, 8)) as game, i}<div class="game"><button onclick={() => { selected = i; ply = 0; }}><span>{game.number}. {game.white} – {game.black}</span><small>{game.result} · {game.reason}</small></button><button aria-label={`PGN game ${game.number}`} onclick={() => download(game.pgn, `game-${game.number}.pgn`)}>PGN</button></div>{/each}
+      {#if games.length > 8}<button onclick={() => showAll = !showAll}>{showAll ? 'Show fewer' : `+${games.length - 8} more`}</button>{/if}
+      {#if selected >= 0}<div class="replay"><h2>Game {games[selected].number}</h2><Board fen={replay.fen} size={32}/><p>Move {ply} / {replay.moves.length}</p><button disabled={ply === 0} onclick={() => ply--}>Previous</button> <button disabled={ply === replay.moves.length} onclick={() => ply++}>Next</button><p>{replay.moves.map(m => m.san).join(' ')}</p></div>{/if}
     </div>
   </div>
 </section>
 <style>
-  .page{max-width:1100px;margin:auto} header p{color:var(--text-secondary)} .layout{display:grid;grid-template-columns:minmax(280px, 1fr) minmax(300px, 1.2fr);gap:24px}.setup,.results{background:var(--surface-1);padding:20px;border:1px solid var(--border);border-radius:8px;min-width:0} h2{font-size:1.1rem;margin:0 0 16px} .results h2:not(:first-child){margin-top:24px} .player{display:flex;gap:8px;align-items:end;margin-bottom:10px}.player label:first-child{flex:1;min-width:0}.player label:nth-child(2){width:110px} label{display:grid;gap:4px;font-size:.85rem} input{width:100%;min-width:0}.controls{display:flex;gap:12px;margin:18px 0}.controls label{flex:1} table{width:100%;border-collapse:collapse;text-align:left} th,td{padding:8px;border-bottom:1px solid var(--border);overflow-wrap:anywhere} .game{display:flex;gap:8px;margin:8px 0}.game button:first-child{flex:1;text-align:left;overflow-wrap:anywhere}.replay p{overflow-wrap:anywhere}@media(max-width:700px){.layout{grid-template-columns:1fr}.player{flex-wrap:wrap}}
+  .page{max-width:1280px;margin:auto}header p,.hint{color:var(--text-secondary)}.layout{display:grid;grid-template-columns:minmax(300px,.9fr) minmax(360px,1.2fr);gap:24px}.setup,.results{background:var(--surface-1);padding:18px;border:1px solid var(--border);border-radius:8px;min-width:0}h2{font-size:1.1rem;margin:0 0 14px}h2 span{font-weight:400;color:var(--text-secondary);font-size:.85rem}.results h2:not(:first-child){margin-top:24px}.title{display:flex;justify-content:space-between;align-items:center;gap:12px}.title h2{margin:0}.player{display:flex;gap:8px;align-items:end;margin-bottom:10px}.player>span{align-self:center;color:var(--text-secondary)}.player label{flex:1;min-width:0}label{display:grid;gap:4px;font-size:.8rem}input,select{width:100%;min-width:0}input[type=file]{font-size:.8rem}.controls{display:flex;gap:10px;margin:18px 0}.controls label{flex:1;min-width:0}.hint{font-size:.8rem;overflow-wrap:anywhere}details{margin:18px 0}summary{cursor:pointer}.table-wrap{min-width:0}table{width:100%;border-collapse:collapse;text-align:left;font-size:.85rem;table-layout:fixed}th,td{padding:8px 4px;border-bottom:1px solid var(--border);overflow-wrap:anywhere;vertical-align:top}th:first-child{width:32%}th:nth-child(2){width:18%}th:nth-child(3){width:18%}small{display:block;color:var(--text-secondary);font-size:.73rem;margin-top:3px}.game{display:flex;gap:8px;margin:8px 0}.game button:first-child{flex:1;min-width:0;text-align:left}.game span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.replay p{overflow-wrap:anywhere}.replay{margin-top:20px}.primary{margin-top:4px}@media(max-width:760px){.layout{grid-template-columns:1fr;gap:16px}.setup,.results{padding:12px}table{font-size:.75rem}th,td{padding:8px 2px}.controls{gap:8px}.player button{padding:8px}}
 </style>
