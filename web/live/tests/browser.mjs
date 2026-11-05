@@ -7,6 +7,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 const require = createRequire(new URL('../../../frontend/package.json', import.meta.url));
 const { chromium } = require('@playwright/test');
+const { Chess } = require('chess.js');
 const root = process.cwd();
 const evidence = resolve(process.env.LIVE_EVIDENCE || '../evidence');
 const scratch = resolve(process.env.LIVE_SCRATCH || '../scratch');
@@ -20,7 +21,7 @@ const engineLog = resolve(run, 'bestmoves.jsonl');
 const observed = Array.from({ length: 8 }, () => []);
 execFileSync('go', ['build', '-p', '2', '-o', binary, './cmd/rungine-tournament'], { stdio: 'inherit' });
 execFileSync('go', ['build', '-p', '2', '-trimpath', '-o', ngn, '.'], { cwd: 'web/live/tests/ngn', stdio: 'inherit' });
-const report = { timeControl: '5+0.05', concurrency: 2, gamesRequested: 8, pollMs: 200, writerMs: 50, measurement: 'real NGN bestmove stdout receipt in a transparent proxy to the first browser frame containing that move; host process.hrtime monotonic clock at both ends', games: [], samples: [], errors: [], externalRequests: [], dialogs: [], screenshots: [] };
+const report = { timeControl: '5+0.05', concurrency: 2, gamesRequested: 8, pollMs: 200, writerMs: 50, measurement: 'real NGN bestmove stdout receipt in a transparent proxy to the painted browser frame for each independently verified position; host process.hrtime monotonic clock at both ends', games: [], samples: [], errors: [], externalRequests: [], dialogs: [], screenshots: [] };
 const fixtures = new Map();
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
 const server = createServer(async (req, res) => {
@@ -49,8 +50,9 @@ try {
   page.on('dialog', d => { report.dialogs.push(d.type()); void d.dismiss(); });
   page.on('request', r => { if (!r.url().startsWith(origin)) report.externalRequests.push(r.url()); });
   await page.addInitScript(() => {
-   window.displays = [];
+   window.displays = []; window.readyGames = [];
    document.addEventListener('rungine-live-display', e => { window.displays.push(e.detail); void window.recordLiveDisplay(e.detail); });
+   document.addEventListener('rungine-live-ready', e => window.readyGames.push(e.detail));
   });
   return page;
  }));
@@ -61,13 +63,13 @@ try {
  child.stdout.on('data', c => stdout += c); child.stderr.on('data', c => stderr += c);
  const exited = new Promise((resolve, reject) => { child.on('error', reject); child.on('exit', (code, signal) => code === 0 ? resolve() : reject(Error(`runner ${code}/${signal}: ${stderr}`))); });
  // Each observer selects one real game as soon as its row exists, so all
- // games and all coalesced moves receive a first-display timestamp.
+ // games and each position receive a first-display timestamp.
  await Promise.all(pages.map(async (page, i) => {
   await page.goto(origin + '/web/live/?feed=/feed/');
   const row = page.locator(`[data-game="${i + 1}"].game`);
   await row.waitFor({ timeout: 180000 });
   await row.click();
-  await page.waitForFunction(id => window.displays.some(d => d.id === id && d.state === 'finished'), i + 1, { timeout: 180000 });
+  await page.waitForFunction(id => window.readyGames.some(d => d.id === id && d.state === 'finished'), i + 1, { timeout: 180000 });
  }));
  await exited;
  await writeFile(resolve(evidence, 'live-runner.log'), stdout + stderr);
@@ -76,27 +78,38 @@ try {
  const index = JSON.parse(await readFile(resolve(feed, 'index.json'), 'utf8'));
  assert.equal(index.games.length, 8);
  let concatenated = '';
+ const usedEngines = new Set();
  const normalized = fen => { const fields = fen.split(' '); fields[3] = '-'; return fields.join(' '); };
  for (let i = 0; i < 8; i++) {
   const game = JSON.parse(await readFile(resolve(feed, `game-${i + 1}.json`), 'utf8'));
   assert.equal(game.state, 'finished'); assert.equal(game.error, undefined); assert(game.moves.length > 4);
   const events = observed[i].filter(d => d.id === i + 1);
   const first = new Map();
-  for (const event of events) for (const move of event.moveTimes) if (!first.has(move.ply)) first.set(move.ply, { wallMs: event.displayedAt, monoNs: event.displayedMonoNs });
+  for (const event of events) if (!first.has(event.ply)) first.set(event.ply, event);
+  const chess = new Chess();
   const lag = [];
   const history = [];
+  const enginePIDs = [];
   for (const move of game.moves) {
    assert(first.has(move.Ply), `game ${i + 1}, ply ${move.Ply} was never displayed`);
    const position = 'position startpos' + (history.length ? ' moves ' + history.join(' ') : '');
    const positionHash = createHash('sha256').update(position).digest('hex');
-   const emitted = emissions.filter(e => e.positionHash === positionHash && e.move === move.UCI).sort((a, b) => Math.abs(a.wallMs - Date.parse(move.BestMoveAt)) - Math.abs(b.wallMs - Date.parse(move.BestMoveAt)))[0];
-   assert(emitted && Math.abs(emitted.wallMs - Date.parse(move.BestMoveAt)) < 100, `unmatched bestmove game ${i + 1} ply ${move.Ply}`);
+   const side = (move.Ply - 1) % 2;
+   const received = Date.parse(move.BestMoveAt);
+   const emitted = emissions.filter(e => e.positionHash === positionHash && e.move === move.UCI && e.wallMs <= received + 1 && received - e.wallMs < 1000 && (enginePIDs[side] ? e.enginePID === enginePIDs[side] : !usedEngines.has(e.enginePID))).sort((a, b) => b.wallMs - a.wallMs)[0];
+   assert(emitted, `unmatched bestmove game ${i + 1} ply ${move.Ply}`);
+   if (!enginePIDs[side]) { enginePIDs[side] = emitted.enginePID; usedEngines.add(emitted.enginePID); }
    const shown = first.get(move.Ply);
-   const ms = Number(BigInt(shown.monoNs) - BigInt(emitted.monoNs)) / 1e6;
+   chess.move({ from: move.UCI.slice(0, 2), to: move.UCI.slice(2, 4), promotion: move.UCI[4] });
+   assert.equal(normalized(shown.fen), normalized(chess.fen()), `game ${i + 1} ply ${move.Ply} FEN`);
+   const expectedPieces = [...chess.fen().split(' ')[0].replaceAll('/', '')].flatMap(c => /[1-8]/.test(c) ? Array(Number(c)).fill(null) : [c]);
+   assert.deepEqual(shown.pieces, expectedPieces, `game ${i + 1} ply ${move.Ply} board`);
+   const ms = Number(BigInt(shown.displayedMonoNs) - BigInt(emitted.monoNs)) / 1e6;
    assert(ms >= 0 && Number.isFinite(ms), `invalid monotonic lag ${ms} game ${i + 1} ply ${move.Ply}`);
    history.push(move.UCI);
-   lag.push(ms); report.samples.push({ game: i + 1, ply: move.Ply, bestMoveAt: move.BestMoveAt, displayedAt: shown.wallMs, bestMoveMonoNs: emitted.monoNs, displayedMonoNs: shown.monoNs, lagMs: ms });
+   lag.push(ms); report.samples.push({ game: i + 1, ply: move.Ply, bestMoveAt: move.BestMoveAt, enginePID: emitted.enginePID, proxyWallMs: emitted.wallMs, displayedAt: shown.displayedAt, bestMoveMonoNs: emitted.monoNs, displayedMonoNs: shown.displayedMonoNs, frameTime: shown.frameTime, fen: shown.fen, pieces: shown.pieces, lagMs: ms });
   }
+  assert.equal(new Set(events.map(e => e.frameTime)).size, events.length, 'each position requires a distinct frame');
   const viewer = pages[i].locator('rungine-viewer');
   assert.equal(await viewer.evaluate(el => el.pgn), game.pgn);
   assert.equal(Number(await viewer.locator('[data-ply]').getAttribute('data-ply')), game.moves.length);
@@ -134,7 +147,8 @@ try {
    await page.goto(origin + '/web/live/?feed=/fixture/');
    await page.waitForFunction(n => document.querySelector('#count').textContent === String(n), count);
    if (count) {
-    await page.locator('rungine-viewer .square').first().waitFor();
+    const finalGame = fixtures.get(`/fixture/game-${count}.json`);
+    await page.waitForFunction(plies => Number(document.querySelector('rungine-viewer').dataset.plies) === plies, finalGame.moves.length);
     assert.equal(await page.locator('rungine-viewer strong').first().textContent(), 'NGN development candidate with a long name');
    }
    assert.equal(await page.locator('.game').count(), Math.min(8, count));

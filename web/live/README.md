@@ -15,7 +15,7 @@ the page also requests them with `cache: no-store` every 200 ms.
 The page answers “which games are playing, and what is happening in the
 selected game?” It shows eight compact rows with an inline expansion and
 replays the selected game's PGN in the existing viewer. Each PGN replacement
-resets playback and advances to the latest move; this is not appendMove mode.
+resets playback and steps through newly received positions; this is not appendMove mode.
 
 JSON schema version 1: the index contains summaries with game ID, names,
 state, result, plies, millisecond clocks and update time. Each game file adds

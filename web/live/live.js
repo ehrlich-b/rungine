@@ -9,7 +9,7 @@ const status = document.querySelector('#status');
 const list = document.querySelector('#games');
 const more = document.querySelector('#more');
 let games = [], selected, expanded = false, lastPGN = '', current, loading = false;
-let generation = 0;
+let generation = 0, displayedPly = 0, playingSnapshot = false;
 function rows() {
   document.querySelector('#count').textContent = String(games.length);
   const visible = games.slice(0, expanded ? games.length : LIMIT);
@@ -29,7 +29,7 @@ function rows() {
     const clock = ms => `${Math.max(0, ms / 1000).toFixed(1)}s`;
     clocks.textContent = `${clock(game.whiteClock)} / ${clock(game.blackClock)}`;
     details.append(label, clocks); button.append(names, details);
-    button.onclick = () => { selected = game.id; generation++; lastPGN = ''; rows(); void loadGame().catch(() => { status.textContent = 'Reconnecting…'; }); };
+    button.onclick = () => { selected = game.id; generation++; lastPGN = ''; displayedPly = 0; playingSnapshot = false; rows(); void loadGame().catch(() => { status.textContent = 'Reconnecting…'; }); };
     if (!button.isConnected) list.append(button);
   }
   more.hidden = games.length <= LIMIT;
@@ -42,7 +42,7 @@ async function json(name) {
   return response.json();
 }
 async function loadGame() {
-  if (selected === undefined) return;
+  if (selected === undefined || playingSnapshot) return;
   const token = ++generation;
   const game = await json(`game-${selected}.json`);
   if (token !== generation || game.id !== selected) return;
@@ -52,26 +52,45 @@ async function loadGame() {
   document.querySelector('#selection').textContent = `Game ${game.id} · ${game.state === 'running' ? 'Playing' : game.state === 'error' ? 'Interrupted' : game.result}`;
   viewer.hidden = false;
   if (game.pgn !== lastPGN) {
+    // Opening a completed game should show its final position promptly.
+    if (!lastPGN && game.state !== 'running') displayedPly = Math.max(0, game.moves.length - 1);
     lastPGN = game.pgn;
+    playingSnapshot = true;
     viewer.pgn = game.pgn;
-    // The viewer resets on each PGN. Follow its public position event to
-    // advance to the new end using its existing playback control.
   } else if (!game.pgn) viewer.hidden = true;
 }
-viewer.addEventListener('rungine-position', event => {
-  if (!current) return;
-  // Observe the rendered DOM on the next frame, including Svelte's update.
+viewer.addEventListener('rungine-position', () => {
+  if (!current || !playingSnapshot) return;
   const game = current;
-  requestAnimationFrame(() => {
-    if (current !== game) return;
-    const last = viewer.shadowRoot.querySelector('button[aria-label="Last move"]');
-    if (last && !last.disabled) { last.click(); return; }
-    const rendered = Number(viewer.shadowRoot.querySelector('[data-ply]')?.dataset.ply);
-    if (rendered !== game.moves.length) return;
-    viewer.dataset.game = String(game.id);
-    viewer.dataset.plies = String(rendered);
-    document.dispatchEvent(new CustomEvent('rungine-live-display', { detail: { id: game.id, plies: rendered, bestMoveAt: game.moves.at(-1)?.BestMoveAt, displayedAt: Date.now(), state: game.state, moveTimes: game.moves.map(m => ({ ply: m.Ply, at: m.BestMoveAt })), fen: game.fen } }));
-  });
+  const token = generation;
+  requestAnimationFrame(() => requestAnimationFrame(frameTime => {
+    if (token !== generation || current !== game || !playingSnapshot) return;
+    const root = viewer.shadowRoot;
+    const rendered = Number(root.querySelector('[data-ply]')?.dataset.ply);
+    if (!Number.isInteger(rendered)) return;
+    // A replacement PGN starts at zero. Restore the last displayed position
+    // in one step, then give each new position its own painted frame.
+    if (rendered < displayedPly) {
+      root.querySelectorAll('.moves button')[displayedPly - 1]?.click();
+      return;
+    }
+    if (rendered > displayedPly) {
+      displayedPly = rendered;
+      const board = root.querySelector('[data-fen]');
+      document.dispatchEvent(new CustomEvent('rungine-live-display', { detail: {
+        id: game.id, ply: rendered, displayedAt: Date.now(), frameTime, state: game.state,
+        fen: board.dataset.fen,
+        pieces: [...root.querySelectorAll('.square')].map(s => s.querySelector('.piece')?.getAttribute('aria-label') || null)
+      } }));
+    }
+    if (rendered < game.moves.length) root.querySelector('button[aria-label="Next move"]')?.click();
+    else {
+      viewer.dataset.game = String(game.id);
+      viewer.dataset.plies = String(rendered);
+      playingSnapshot = false;
+      document.dispatchEvent(new CustomEvent('rungine-live-ready', { detail: { id: game.id, state: game.state } }));
+    }
+  }));
 });
 async function poll() {
   if (loading) return;
@@ -81,7 +100,7 @@ async function poll() {
     games = index.games;
     if (!games.some(g => g.id === selected)) {
       selected = (games.find(g => g.state === 'running') || games.at(-1))?.id;
-      lastPGN = '';
+      lastPGN = ''; displayedPly = 0; playingSnapshot = false;
     }
     status.textContent = games.length ? `${games.filter(g => g.state === 'running').length} playing · ${games.filter(g => g.state !== 'running').length} finished` : 'Waiting for games…';
     rows(); await loadGame();
