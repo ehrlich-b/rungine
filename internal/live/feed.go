@@ -160,7 +160,7 @@ func (f *Feed) Err() error { f.mu.Lock(); defer f.mu.Unlock(); return f.err }
 
 func (f *Feed) writeGame(p tournament.Pairing, s *session) {
 	defer close(s.done)
-	cfg := tournament.Config{WhiteName: p.White.Name, BlackName: p.Black.Name, Event: f.cfg.Event, Site: f.cfg.Site, Round: p.Round, StartFEN: p.StartFEN, TimeControl: f.cfg.TimeControl}
+	cfg := tournament.Config{WhiteName: p.White.Name, BlackName: p.Black.Name, Event: f.cfg.Event, Site: f.cfg.Site, Round: p.Round, StartFEN: p.StartFEN, StartMoves: p.StartMoves, TimeControl: f.cfg.TimeControl}
 	result := &tournament.Result{StartedAt: time.Now(), Outcome: chess.Ongoing, Reason: chess.ReasonInProgress}
 	g := Game{ID: p.GameNumber, White: p.White.Name, Black: p.Black.Name, State: "running", Result: "*", FEN: p.StartFEN, Moves: []tournament.MoveRecord{}, WhiteClock: f.cfg.TimeControl.Initial.Milliseconds(), BlackClock: f.cfg.TimeControl.Initial.Milliseconds()}
 	dirty := true // the first timer tick also publishes games still starting

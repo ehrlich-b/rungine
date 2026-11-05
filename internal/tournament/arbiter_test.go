@@ -884,3 +884,11 @@ func TestArbiterOpeningRoundTrip(t *testing.T) {
 		})
 	}
 }
+
+func TestRenderPGNIncludesOpening(t *testing.T) {
+	cfg := Config{StartMoves: []string{"e2e4", "e7e5"}}
+	got := RenderPGN(cfg, &Result{Outcome: chess.Ongoing})
+	if !strings.Contains(got, "1. e4 e5 *") {
+		t.Fatalf("opening missing from snapshot PGN: %s", got)
+	}
+}

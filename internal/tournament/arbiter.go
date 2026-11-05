@@ -679,13 +679,33 @@ func (a *Arbiter) adjudicateDraw(result *Result, reason chess.Reason, cause erro
 // [%eval ...] and [%clk ...] annotations per ply. Eval is normalized to
 // white's POV.
 func (a *Arbiter) AnnotatedPGN(result *Result) string {
-	return RenderPGN(a.cfg, result)
+	return a.renderPGN(result)
 }
 
 // RenderPGN formats an immutable game snapshot without accessing a live arbiter.
 func RenderPGN(cfg Config, result *Result) string {
 	startMoveNum, startSide := parseFENMoveNumber(cfg.StartFEN)
 	a := &Arbiter{cfg: cfg, startMoveNum: startMoveNum, startSide: startSide}
+	game := chess.NewGame()
+	if cfg.StartFEN != "" {
+		var err error
+		game, err = chess.FromFEN(cfg.StartFEN)
+		if err != nil {
+			return ""
+		}
+	}
+	for _, move := range cfg.StartMoves {
+		side := game.SideToMove()
+		if game.PushUCI(move) != nil {
+			return ""
+		}
+		sans := game.MovesSAN()
+		a.openingMoves = append(a.openingMoves, MoveRecord{Side: side, UCI: move, SAN: sans[len(sans)-1]})
+	}
+	return a.renderPGN(result)
+}
+
+func (a *Arbiter) renderPGN(result *Result) string {
 	var sb strings.Builder
 
 	tag := func(name, value string) {
