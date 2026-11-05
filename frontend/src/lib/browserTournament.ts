@@ -1,5 +1,5 @@
 import { Chess } from 'chess.js';
-import { loadGamePgn } from './pgn';
+import { loadGamePgn, splitPgnGames } from './pgn';
 export { loadGamePgn } from './pgn';
 
 export type Player = { id: number; name: string; options?: Record<string, string | number> };
@@ -46,7 +46,7 @@ export function parseOpenings(text: string, format: 'epd' | 'pgn'): Opening[] {
       out.push({ name: line.match(/\bid\s+"([^"]+)"/)?.[1] ?? `Opening ${out.length + 1}`, fen: c.fen(), moves: [] });
     }
   } else {
-    for (const game of text.trim().split(/\n\s*\n(?=\[)|(?=\[Event\s)/).filter(s => s.trim())) {
+    for (const game of splitPgnGames(text)) {
       const c = new Chess(); loadGamePgn(c, game);
       const history = c.history({ verbose: true });
       out.push({ name: `Opening ${out.length + 1}`, fen: history[0]?.before ?? c.fen(), moves: history.map(m => m.from + m.to + (m.promotion ?? '')) });
@@ -76,7 +76,15 @@ class Engine {
     return new Promise((resolve, reject) => {
       const cleanup = () => { clearTimeout(timer); this.worker.removeEventListener('message', message); this.worker.removeEventListener('error', error); this.worker.removeEventListener('messageerror', error); };
       const fail = (why: string) => { cleanup(); reject(new Error(why)); };
-      const timer = setTimeout(() => fail('Time forfeit'), timeout);
+      const deadline = performance.now() + timeout;
+      const expire = () => {
+        const remaining = deadline - performance.now();
+        // Browsers can wake a timer early, especially for fractional delays.
+        // Only the elapsed clock may forfeit a game; rearm an early wakeup.
+        if (remaining > 0) timer = setTimeout(expire, Math.ceil(remaining));
+        else fail('Time forfeit');
+      };
+      let timer = setTimeout(expire, Math.ceil(timeout));
       const error = () => fail('Engine failure');
       const message = (e: MessageEvent) => {
         if (typeof e.data !== 'string') { if (e.data?.error) fail('Engine failure'); return; }

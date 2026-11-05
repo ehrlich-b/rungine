@@ -195,6 +195,108 @@ test('fragments: quoted and backslash names replay in the shipping viewer with s
   save('quoted-export.json',{names,parsed,viewerReplayed:inputs.length});
 });
 
+test('regression: PGN comments cannot split games or replace viewer headers', async ({ page }) => {
+  await page.goto('/#/tournaments');
+  const pgn = readFileSync(data('commented-openings.pgn'), 'utf8');
+  await page.getByLabel('Openings (EPD or PGN)', { exact: true }).setInputFiles(data('commented-openings.pgn'));
+  await expect(page.getByText('commented-openings.pgn · 2 openings · paired colors', { exact: true })).toBeVisible();
+  const parsed = await page.evaluate(async pgn => {
+    const { Chess } = await import('/node_modules/chess.js/dist/esm/chess.js');
+    const { parseOpenings, loadGamePgn } = await import('/src/lib/browserTournament.ts');
+    const first = pgn.slice(0, pgn.indexOf('; [Event "Between games comment"]'));
+    const chess = new Chess(); loadGamePgn(chess, first);
+    return { openings: parseOpenings(pgn, 'pgn'), headers: chess.getHeaders(), comments: chess.getComments(), fen: chess.fen(), first };
+  }, pgn);
+  expect(parsed.openings.map(o => o.moves)).toEqual([['e2e4', 'e7e5', 'g1f3', 'b8c6'], ['d2d4', 'd7d5', 'c2c4']]);
+  expect(parsed.headers).toMatchObject({ White: 'Actual White', Black: 'Actual Black', Event: 'First opening' });
+  expect(parsed.comments.map(c => c.comment).join(' ')).toContain('[White "Comment text"]');
+  await page.addScriptTag({ content: readFileSync(path.resolve('../web/viewer/rungine-viewer.js'), 'utf8') });
+  await page.evaluate(pgn => {
+    const viewer = document.createElement('rungine-viewer');
+    (viewer as any).pgn = pgn; document.querySelector('main')!.appendChild(viewer);
+  }, parsed.first);
+  const viewer = page.locator('rungine-viewer');
+  await expect(viewer.locator('header strong').first()).toHaveText('Actual White');
+  await expect(viewer.locator('header strong').nth(1)).toHaveText('Actual Black');
+  await expect(viewer.locator('.meta')).toContainText('First opening');
+  await expect(viewer.locator('[role="alert"]')).toHaveCount(0);
+  await viewer.getByRole('button', { name: 'Last move', exact: true }).click();
+  await expect(viewer.locator('.viewer')).toHaveAttribute('data-fen', parsed.fen);
+  save('comment-boundaries.json', { ...parsed, shippingViewerReplayed: true });
+});
+
+test('regression: early fractional timers reschedule and only expired clocks forfeit', async ({ page }) => {
+  await page.goto('/#/tournaments');
+  const result = await page.evaluate(async () => {
+    const m = await import('/src/lib/browserTournament.ts');
+    const original = { Worker: window.Worker, setTimeout: window.setTimeout, clearTimeout: window.clearTimeout };
+    // Drive actual command timers deterministically at a fractional millisecond.
+    // Every search gets an early wakeup, then either a move or its true deadline.
+    let now = 0, id = 0;
+    const pending = new Map<number, () => void>();
+    const early: number[] = [], rearmed: number[] = [];
+    let searching = false, phase: 'move' | 'expired' | 'late' = 'move';
+    Object.defineProperty(performance, 'now', { configurable: true, value: () => now });
+    window.setTimeout = ((callback: () => void, delay: number) => {
+      const timer = ++id; pending.set(timer, callback);
+      if (searching) rearmed.push(delay);
+      return timer;
+    }) as typeof setTimeout;
+    window.clearTimeout = (timer: number | undefined) => { if (timer !== undefined) pending.delete(timer); };
+    window.Worker = class extends EventTarget {
+      position = '';
+      postMessage(command: string) {
+        const send = (data: string) => this.dispatchEvent(new MessageEvent('message', { data }));
+        if (command === 'uci' || command === 'isready') { send(command === 'uci' ? 'uciok' : 'readyok'); return; }
+        if (command.startsWith('position ')) this.position = command;
+        if (!command.startsWith('go ')) return;
+        const ply = this.position.split(' moves ')[1]?.split(' ').length ?? 0;
+        if (ply < 2) {
+          now += 0.25; send('bestmove ' + ['e2e4', 'e7e5'][ply]); return;
+        }
+        const [timer, callback] = [...pending.entries()].at(-1)!;
+        // Each side used 0.25 ms, so White now has a fractional 999.75 ms.
+        // Wake its next timer at 999.25 ms, with 0.5 ms still remaining.
+        now += 999.25; searching = true; early.push(0.5);
+        pending.delete(timer); callback(); searching = false;
+        queueMicrotask(() => {
+          if (phase === 'expired') {
+            now += 0.5;
+            const [next, expire] = [...pending.entries()].at(-1) ?? [];
+            if (next !== undefined) { pending.delete(next); expire!(); }
+          } else {
+            if (phase === 'late') now += 0.75;
+            // Resign on this valid move so the tiny clock needs no next turn.
+            send('info depth 1 score cp -600\nbestmove g1f3');
+          }
+        });
+      }
+      terminate() {}
+    } as unknown as typeof Worker;
+    try {
+      const players = [{ id: 1, name: 'A' }, { id: 2, name: 'B' }];
+      const config = { ...m.defaultConfig(), initial: 1000, increment: 0, parallel: 1, resignMoves: 1, drawMoves: 0 };
+      const run = () => m.runTournament(players, config, () => {});
+      const moved = await run(); phase = 'expired'; const expired = await run();
+      phase = 'late'; const late = await run();
+      return { moved, expired, late, early, rearmed, timersLeft: pending.size };
+    } finally {
+      window.Worker = original.Worker; window.setTimeout = original.setTimeout; window.clearTimeout = original.clearTimeout;
+      delete (performance as any).now;
+    }
+  });
+  expect(result.moved.map(g => g.reason)).toEqual(['Resignation', 'Resignation']);
+  expect(result.moved.map(g => g.moves[2].clockAfter)).toEqual([0.5, 0.5]);
+  for (const games of [result.expired, result.late]) {
+    expect(games.map(g => g.reason)).toEqual(['Time forfeit', 'Time forfeit']);
+    expect(games.map(g => g.clocks.w)).toEqual([0, 0]);
+    expect(games.every(g => g.moves.length === 2)).toBe(true);
+  }
+  expect(result.early).toHaveLength(6); expect(result.rearmed).toHaveLength(6);
+  expect(result.rearmed.every(delay => delay >= 0.5)).toBe(true); expect(result.timersLeft).toBe(0);
+  save('fractional-deadlines.json', result);
+});
+
 test('scoring: identical results agree with a compiled Go test binary', async ({ page }) => {
   test.setTimeout(60000); mkdirSync(evidence,{recursive:true});
   const input=readFileSync(data('scoring.json'),'utf8');

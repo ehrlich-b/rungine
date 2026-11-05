@@ -1,0 +1,20 @@
+[Event "First opening"]
+[White "Actual White"]
+[Black "Actual Black"]
+[Result "*"]
+
+1. e4 {Used in [Event "Candidates"]
+
+[White "Comment text"]
+[Event "Another comment event"]
+} e5 2. Nf3 ; [Event "Line comment"] { [White "Line comment"]
+Nc6 *
+
+; [Event "Between games comment"]
+[Event "Second opening"]
+[White "Second White"]
+[Black "Second Black"]
+[Result "*"]
+
+1. d4 {A brace comment with ; a semicolon
+[Event "Inside brace"]} d5 2. c4 *
