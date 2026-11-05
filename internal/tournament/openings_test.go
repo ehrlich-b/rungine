@@ -292,3 +292,17 @@ func TestPGNOptionalDrawContinuations(t *testing.T) {
 		})
 	}
 }
+
+func TestMandatoryDrawContinuations(t *testing.T) {
+	for _, tc := range []struct{ name, pgn string }{
+		{"fivefold", "1. Nf3 Nf6 2. Ng1 Ng8 3. Nf3 Nf6 4. Ng1 Ng8 5. Nf3 Nf6 6. Ng1 Ng8 7. Nf3 Nf6 8. Ng1 Ng8\n9. e4 *"},
+		{"seventy-five moves", "[FEN \"4k2r/8/8/8/8/8/8/R3K3 w - - 149 1\"]\n1. Ra2 Rh7 *"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := LoadOpeningsFromPGN(strings.NewReader(tc.pgn), 1)
+			if err == nil || !strings.Contains(err.Error(), "line 2:") {
+				t.Fatalf("expected line 2 error, got %v", err)
+			}
+		})
+	}
+}

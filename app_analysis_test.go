@@ -122,3 +122,25 @@ func TestAnalysisSpecialMoves(t *testing.T) {
 		})
 	}
 }
+
+func TestAnalysisOptionalDrawContinuations(t *testing.T) {
+	for _, tc := range []struct{ name, pgn string }{
+		{"repetition", "1. Nf3 Nf6 2. Ng1 Ng8 3. Nf3 Nf6 4. Ng1 Ng8 5. e4 *"},
+		{"fifty moves", "[FEN \"4k2r/8/8/8/8/8/8/R3K3 w - - 99 1\"]\n1. Ra2 Rh7 *"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &App{}
+			result, err := a.ImportAnalysisPGN(tc.pgn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			moves := make([]string, 0, len(result.Nodes))
+			for _, node := range result.Nodes {
+				moves = append(moves, node.UCI)
+			}
+			if _, err := a.GetAnalysisPosition(result.RootFEN, moves); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

@@ -114,6 +114,15 @@ func (g *Game) pushUCI(uci string, claimDraws bool) error {
 // (e.g., "Nf3", "O-O", "exd5"). It returns an error if the game is
 // finished or the move is illegal/ambiguous in the current position.
 func (g *Game) PushSAN(san string) error {
+	return g.pushSAN(san, true)
+}
+
+// PushSANWithoutDrawClaim replays a move without claiming optional draws.
+func (g *Game) PushSANWithoutDrawClaim(san string) error {
+	return g.pushSAN(san, false)
+}
+
+func (g *Game) pushSAN(san string, claimDraws bool) error {
 	if g.Outcome() != Ongoing {
 		return errors.New("chess: game is over")
 	}
@@ -121,7 +130,7 @@ func (g *Game) PushSAN(san string) error {
 	if err != nil {
 		return fmt.Errorf("chess: decode %q: %w", san, err)
 	}
-	if err := g.pushMove(move, true); err != nil {
+	if err := g.pushMove(move, claimDraws); err != nil {
 		return fmt.Errorf("chess: illegal move %q: %w", san, err)
 	}
 	return nil
@@ -203,6 +212,14 @@ func (g *Game) autoClaimDraws(claimDraws bool) {
 		return
 	}
 
+	if g.repetitions[key] >= 5 {
+		g.outcome, g.reason = Drawn, ReasonThreefold
+		return
+	}
+	if g.position.HalfMoveClock() >= 150 {
+		g.outcome, g.reason = Drawn, ReasonFiftyMove
+		return
+	}
 	if !claimDraws {
 		return
 	}

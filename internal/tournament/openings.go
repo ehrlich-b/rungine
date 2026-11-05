@@ -9,6 +9,7 @@ import (
 
 	notchess "github.com/notnil/chess"
 
+	gamechess "rungine/internal/chess"
 	"rungine/internal/pgn"
 )
 
@@ -58,6 +59,10 @@ func LoadOpeningsFromPGN(r io.Reader, samplePly int) ([]Opening, error) {
 				return nil, fmt.Errorf("openings: line %d FEN: %w", game.TagLines["FEN"], err)
 			}
 		}
+		replay := gamechess.NewGame()
+		if fen := game.Tags["FEN"]; fen != "" {
+			replay, _ = gamechess.FromFEN(fen) // validated above
+		}
 		// Validate the whole line, including moves beyond the sampled prefix.
 		// Book validation checks legal moves without claiming optional draws.
 		var uciMoves []string
@@ -66,8 +71,12 @@ func LoadOpeningsFromPGN(r io.Reader, samplePly int) ([]Opening, error) {
 			if err != nil {
 				return nil, fmt.Errorf("openings: line %d: %w", node.Line, err)
 			}
+			uci := (notchess.UCINotation{}).Encode(pos, move)
+			if err := replay.PushUCIWithoutDrawClaim(uci); err != nil {
+				return nil, fmt.Errorf("openings: line %d: %w", node.Line, err)
+			}
 			if len(uciMoves) < samplePly {
-				uciMoves = append(uciMoves, (notchess.UCINotation{}).Encode(pos, move))
+				uciMoves = append(uciMoves, uci)
 			}
 			pos = pos.Update(move)
 		}

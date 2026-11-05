@@ -40,7 +40,7 @@ func analysisGame(rootFEN string, moves []string) (*gamechess.Game, error) {
 		return nil, err
 	}
 	for _, move := range moves {
-		if err := g.PushUCI(move); err != nil {
+		if err := g.PushUCIWithoutDrawClaim(move); err != nil {
 			return nil, err
 		}
 	}
@@ -120,7 +120,7 @@ func (a *App) ImportAnalysisPGN(text string) (AnalysisImportResult, error) {
 				return err
 			}
 			before := g.FEN()
-			if err := g.PushSAN(node.Move); err != nil {
+			if err := g.PushSANWithoutDrawClaim(node.Move); err != nil {
 				return fmt.Errorf("PGN move %q: %w", node.Move, err)
 			}
 			uci := g.MovesUCI()[len(g.MovesUCI())-1]
