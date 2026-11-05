@@ -233,6 +233,9 @@ func (f *Feed) writeGame(p tournament.Pairing, s *session) {
 			g.PGN = tournament.RenderPGN(cfg, result)
 		}
 		g.UpdatedAt = time.Now()
+		if final && !result.EndedAt.IsZero() {
+			g.UpdatedAt = result.EndedAt
+		}
 		if err := f.publish(g, final); err != nil {
 			f.mu.Lock()
 			if f.err == nil {
@@ -258,6 +261,7 @@ func (f *Feed) writeGame(p tournament.Pairing, s *session) {
 			g.State = "finished"
 			g.PGN = o.PGN
 			if o.Result != nil {
+				result.EndedAt = o.Result.EndedAt
 				g.Result = string(o.Result.Outcome)
 				g.WhiteClock = o.Result.WhiteClock.Milliseconds()
 				g.BlackClock = o.Result.BlackClock.Milliseconds()
@@ -302,6 +306,7 @@ func (f *Feed) publish(g Game, final bool) error {
 	var retired int
 	if final {
 		f.completed = append(f.completed, g.ID)
+		f.sortCompleted()
 		if len(f.completed) > RetainedGames {
 			retired = f.completed[0]
 			f.completed = f.completed[1:]

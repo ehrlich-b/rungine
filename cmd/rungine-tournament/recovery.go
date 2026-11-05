@@ -31,6 +31,7 @@ type savedGame struct {
 	Reason  chess.Reason
 	Loser   string
 	PGN     string
+	EndedAt time.Time // Zero in checkpoints written before completion times were saved.
 }
 
 type savedSPRT struct {
@@ -202,7 +203,12 @@ func (r *recovery) hook(cfg *tournament.SchedulerConfig, cancel context.CancelFu
 		if o.Err == nil && o.Result != nil && (o.Result.Outcome == chess.WhiteWins || o.Result.Outcome == chess.BlackWins || o.Result.Outcome == chess.Drawn) {
 			r.mu.Lock()
 			if r.err == nil {
-				r.state.Completed[o.Pairing.GameNumber] = savedGame{Pairing: o.Pairing, Outcome: o.Result.Outcome, Reason: o.Result.Reason, Loser: o.Result.Loser, PGN: o.PGN}
+				// Persist the same completion time used by the live feed before
+				// either final snapshot or index publication can fail.
+				if o.Result.EndedAt.IsZero() {
+					o.Result.EndedAt = time.Now()
+				}
+				r.state.Completed[o.Pairing.GameNumber] = savedGame{Pairing: o.Pairing, Outcome: o.Result.Outcome, Reason: o.Result.Reason, Loser: o.Result.Loser, PGN: o.PGN, EndedAt: o.Result.EndedAt}
 				if r.sprtConfig != nil && !r.state.SPRT.Stopped {
 					tally := r.state.SPRT
 					white := o.Pairing.White.Name == r.candidate
@@ -269,7 +275,7 @@ func (r *recovery) run(ctx context.Context, sch *tournament.Scheduler, pairings 
 	result := make([]tournament.GameOutcome, 0, len(pairings))
 	for _, p := range pairings {
 		if g, ok := r.state.Completed[p.GameNumber]; ok {
-			result = append(result, tournament.GameOutcome{Pairing: g.Pairing, Result: &tournament.Result{Outcome: g.Outcome, Reason: g.Reason, Loser: g.Loser}, PGN: g.PGN})
+			result = append(result, tournament.GameOutcome{Pairing: g.Pairing, Result: &tournament.Result{Outcome: g.Outcome, Reason: g.Reason, Loser: g.Loser, EndedAt: g.EndedAt}, PGN: g.PGN})
 		} else {
 			result = append(result, byID[p.GameNumber])
 		}
@@ -281,7 +287,7 @@ func (r *recovery) run(ctx context.Context, sch *tournament.Scheduler, pairings 
 func (r *recovery) resumeFeed(dir string, cfg tournament.SchedulerConfig) (*live.Feed, error) {
 	completed := make([]tournament.GameOutcome, 0, len(r.state.Completed))
 	for _, game := range r.state.Completed {
-		completed = append(completed, tournament.GameOutcome{Pairing: game.Pairing, Result: &tournament.Result{Outcome: game.Outcome}, PGN: game.PGN})
+		completed = append(completed, tournament.GameOutcome{Pairing: game.Pairing, Result: &tournament.Result{Outcome: game.Outcome, EndedAt: game.EndedAt}, PGN: game.PGN})
 	}
 	return live.Resume(dir, cfg, completed...)
 }

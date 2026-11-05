@@ -38,7 +38,7 @@ func TestRecoveryCheckpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ctx.Err() != nil || len(restored.state.Completed) != 1 || restored.state.Completed[1].PGN != "finished" {
+	if ctx.Err() != nil || len(restored.state.Completed) != 1 || restored.state.Completed[1].PGN != "finished" || restored.state.Completed[1].EndedAt.IsZero() {
 		t.Fatalf("bad saved games: %+v", restored.state)
 	}
 	replay, err := resumeArguments([]string{"--resume", "--state", path})
@@ -63,7 +63,7 @@ func TestRecoveryCheckpoint(t *testing.T) {
 		return nil, context.Canceled
 	}})
 	outcomes := restored.run(ctx, scheduler, []tournament.Pairing{p})
-	if calls != 0 || len(outcomes) != 1 || outcomes[0].PGN != "finished" {
+	if calls != 0 || len(outcomes) != 1 || outcomes[0].PGN != "finished" || !outcomes[0].Result.EndedAt.Equal(restored.state.Completed[1].EndedAt) {
 		t.Fatalf("replayed finished game: %+v", outcomes)
 	}
 }
@@ -338,5 +338,114 @@ func TestRecoveryFullWindowCLI(t *testing.T) {
 			t.Fatalf("resume %d changed final snapshot: %v", attempt, err)
 		}
 		t.Logf("CLI resume %d: exit 0, 64 indexed games (2..65), final snapshot unchanged; CLI binary used as engine was never started", attempt+1)
+	}
+}
+
+func TestRecoveryFullWindowSnapshotFailureCLI(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission failure injection requires an unprivileged user")
+	}
+	runner := filepath.Join(t.TempDir(), "tournament")
+	if out, err := exec.Command("go", "build", "-p", "2", "-o", runner, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v: %s", err, out)
+	}
+	for _, failedID := range []int{1, live.RetainedGames + 1} {
+		t.Run(fmt.Sprintf("game-%d", failedID), func(t *testing.T) {
+			dir := t.TempDir()
+			feedDir, statePath := filepath.Join(dir, "live"), filepath.Join(dir, "state.json")
+			cfg := tournament.SchedulerConfig{MaxPlies: 2, Concurrency: 1}
+			feed, err := live.New(feedDir, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := newRecovery(statePath, false, []string{"--engine=A=" + runner, "--engine=B=" + runner, "--games=66", "--pair-mode=false", "--max-plies=2", "--live-dir=" + feedDir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.OnGameComplete = feed.Complete
+			r.hook(&cfg, func() { t.Error("checkpoint failed") })
+			finish := func(id int) {
+				p := tournament.Pairing{GameNumber: id, White: tournament.EngineSpec{Name: "A"}, Black: tournament.EngineSpec{Name: "B"}}
+				result := &tournament.Result{Outcome: chess.Drawn, EndedAt: time.Now(), Moves: []tournament.MoveRecord{{Ply: 1, Side: chess.White, SAN: "e4", UCI: "e2e4"}, {Ply: 2, Side: chess.Black, SAN: "e5", UCI: "e7e5"}}}
+				feed.Start(p)
+				for _, move := range result.Moves {
+					feed.Move(p, move, "")
+				}
+				cfg.OnGameComplete(tournament.GameOutcome{Pairing: p, Result: result, PGN: tournament.RenderPGN(tournament.Config{WhiteName: "A", BlackName: "B"}, result)})
+			}
+			// A high-numbered game was genuinely evicted; game numbers cannot
+			// distinguish it from the completion whose snapshot was never written.
+			finish(66)
+			oldest := 1
+			if failedID == 1 {
+				oldest = 2
+			}
+			for id := 1; id <= 65; id++ {
+				if id != failedID {
+					finish(id)
+				}
+			}
+			if feed.Err() != nil {
+				t.Fatal(feed.Err())
+			}
+			// Checkpoint writes use a sibling directory and still succeed. The
+			// final live snapshot fails before this game ever enters the index.
+			if err := os.Chmod(feedDir, 0555); err != nil {
+				t.Fatal(err)
+			}
+			finish(failedID)
+			if err := os.Chmod(feedDir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if feed.Err() == nil || r.err != nil {
+				t.Fatalf("snapshot error=%v checkpoint error=%v", feed.Err(), r.err)
+			}
+			snapshotPath := filepath.Join(feedDir, fmt.Sprintf("game-%d.json", failedID))
+			if _, err := os.Stat(snapshotPath); !os.IsNotExist(err) {
+				t.Fatalf("snapshot unexpectedly published: %v", err)
+			}
+			var before []byte
+			for attempt := 0; attempt < 2; attempt++ {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				out, err := exec.CommandContext(ctx, runner, "--state", statePath, "--resume").CombinedOutput()
+				cancel()
+				if err != nil {
+					t.Fatalf("resume %d: %v: %s", attempt, err, out)
+				}
+				data, err := os.ReadFile(filepath.Join(feedDir, "index.json"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var index live.Index
+				if err := json.Unmarshal(data, &index); err != nil {
+					t.Fatal(err)
+				}
+				found := false
+				for _, summary := range index.Games {
+					if summary.ID == oldest || summary.ID == 66 {
+						t.Fatalf("resume %d resurrected retired game %d", attempt, summary.ID)
+					}
+					if summary.ID == failedID {
+						found = summary.State == "finished" && summary.Result == "1/2-1/2" && summary.Plies == 2
+					}
+				}
+				if len(index.Games) != live.RetainedGames || !found {
+					t.Fatalf("resume %d: indexed %d games, recovered completion discoverable=%v", attempt, len(index.Games), found)
+				}
+				data, err = os.ReadFile(snapshotPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var game live.Game
+				if err := json.Unmarshal(data, &game); err != nil || game.PGN != r.state.Completed[failedID].PGN || len(game.Moves) != 2 || game.FEN == "" {
+					t.Fatalf("incomplete reconstructed snapshot: %+v / %v", game, err)
+				}
+				if attempt > 0 && string(data) != string(before) {
+					t.Fatal("second resume changed recovered snapshot")
+				}
+				before = data
+				t.Logf("CLI resume %d: exit 0, 64 indexed games, game %d repaired, evicted games %d and 66 absent", attempt+1, failedID, oldest)
+			}
+		})
 	}
 }

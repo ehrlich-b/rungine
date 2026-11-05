@@ -291,3 +291,39 @@ func TestResumeUnindexedCompletionsInTimestampOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestResumeMissingSnapshotsInCheckpointCompletionOrder(t *testing.T) {
+	f := testFeed(t, 2)
+	start := time.Now().Add(-time.Hour)
+	var outcomes []tournament.GameOutcome
+	for id := 1; id <= RetainedGames+2; id++ {
+		at := start.Add(time.Duration(id) * time.Second)
+		if id == 65 {
+			at = start.Add(100 * time.Second)
+		} else if id == 66 {
+			at = start.Add(1500 * time.Millisecond)
+		}
+		result := &tournament.Result{Outcome: chess.Drawn, EndedAt: at}
+		o := tournament.GameOutcome{Pairing: pairing(id), Result: result, PGN: tournament.RenderPGN(tournament.Config{}, result)}
+		outcomes = append(outcomes, o)
+		if id <= RetainedGames {
+			if err := f.publish(Game{ID: id, State: "finished", Result: "1/2-1/2", PGN: o.PGN, UpdatedAt: at}, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// Neither missing game ever published a snapshot. Both checkpoint times
+	// precede resume; reconstructing them must preserve their eviction order.
+	for attempt := 0; attempt < 2; attempt++ {
+		resumed, err := Resume(f.dir, f.cfg, outcomes...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(resumed.games) != RetainedGames || resumed.games[1].ID != 0 || resumed.games[66].ID != 0 || resumed.games[2].ID != 2 || resumed.games[65].ID != 65 {
+			t.Fatalf("attempt %d: wrong completion window: %v", attempt, resumed.completed)
+		}
+		if !resumed.games[65].UpdatedAt.Equal(outcomes[64].Result.EndedAt) {
+			t.Fatal("repair refreshed the checkpoint completion time")
+		}
+	}
+}

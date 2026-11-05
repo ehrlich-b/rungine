@@ -30,7 +30,9 @@ func (f *Feed) reconcile(completed []tournament.GameOutcome) error {
 	queuePending := func(outcome tournament.GameOutcome, snapshot Game) {
 		pending = append(pending, outcome)
 		at := recoveryAt
-		if snapshot.State == "finished" || snapshot.State == "error" {
+		if outcome.Result != nil && !outcome.Result.EndedAt.IsZero() {
+			at = outcome.Result.EndedAt
+		} else if snapshot.State == "finished" || snapshot.State == "error" {
 			at = snapshot.UpdatedAt
 		}
 		pendingAt[outcome.Pairing.GameNumber] = at
@@ -39,6 +41,16 @@ func (f *Feed) reconcile(completed []tournament.GameOutcome) error {
 		summary := f.games[outcome.Pairing.GameNumber]
 		switch {
 		case summary.ID == 0:
+			// New checkpoints retain completion time independently of live
+			// publication. A missing snapshot is recoverable even at capacity;
+			// a completion older than the full retained window was evicted.
+			if outcome.Result != nil && !outcome.Result.EndedAt.IsZero() {
+				if len(f.completed) >= RetainedGames && outcome.Result.EndedAt.Before(f.games[f.completed[0]].UpdatedAt) {
+					continue
+				}
+				queuePending(outcome, Game{})
+				continue
+			}
 			// An unindexed snapshot may be a final write whose index update
 			// failed, rather than an evicted checkpoint. Evicted terminal
 			// files can also survive a crash before cleanup; their timestamps
@@ -96,6 +108,8 @@ func (f *Feed) reconcile(completed []tournament.GameOutcome) error {
 			}
 			if !final {
 				g.UpdatedAt = f.games[id].UpdatedAt
+			} else if at, ok := pendingAt[id]; ok {
+				g.UpdatedAt = at
 			}
 			retained = g
 		}
