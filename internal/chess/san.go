@@ -17,22 +17,23 @@ import (
 // promotion (=Q, with capture), en passant, and the check ('+') / mate ('#')
 // suffix.
 func UCIToSAN(fen string, moves []string) ([]string, error) {
-	g, err := FromFEN(fen)
+	opt, err := notchess.FEN(fen)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("chess: parse FEN: %w", err)
 	}
+	g := notchess.NewGame(opt)
 	out := make([]string, 0, len(moves))
 	for _, uci := range moves {
-		pos := g.inner.Position()
+		pos := g.Position()
 		m, err := notchess.UCINotation{}.Decode(pos, uci)
 		if err != nil {
 			return nil, fmt.Errorf("chess: decode %q: %w", uci, err)
 		}
-		if err := g.inner.Move(m); err != nil {
+		if err := g.Move(m); err != nil {
 			return nil, fmt.Errorf("chess: illegal move %q: %w", uci, err)
 		}
-		applied := g.inner.Moves()[len(g.inner.Moves())-1]
-		out = append(out, encodeSAN(pos, g.inner.Position(), applied))
+		applied := g.Moves()[len(g.Moves())-1]
+		out = append(out, encodeSAN(pos, g.Position(), applied))
 	}
 	return out, nil
 }

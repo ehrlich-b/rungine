@@ -255,7 +255,7 @@ func (a *Arbiter) Run(ctx context.Context) (*Result, error) {
 	}
 	defer func() {
 		result.EndedAt = time.Now()
-		result.PlyCount = len(a.game.MovesUCI())
+		result.PlyCount = a.game.PlyCount()
 		result.WhiteClock = a.whiteClock
 		result.BlackClock = a.blackClock
 	}()
@@ -274,7 +274,7 @@ func (a *Arbiter) Run(ctx context.Context) (*Result, error) {
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		if a.cfg.MaxPlies > 0 && len(a.game.MovesUCI()) >= a.cfg.MaxPlies {
+		if a.cfg.MaxPlies > 0 && a.game.PlyCount() >= a.cfg.MaxPlies {
 			a.adjudicateDraw(result, chess.ReasonAdjudication, errors.New("max plies reached"))
 			return result, nil
 		}
@@ -605,11 +605,6 @@ func (a *Arbiter) awaitBestMove(ctx context.Context, engine Engine, deadline tim
 // recordMove builds a MoveRecord from the move just played. SAN is read
 // off the game's history to avoid duplicating notnil/chess's encoding.
 func (a *Arbiter) recordMove(side chess.Side, move string, info uci.AnalysisInfo, hasInfo bool, elapsed time.Duration) MoveRecord {
-	sans := a.game.MovesSAN()
-	san := ""
-	if len(sans) > 0 {
-		san = sans[len(sans)-1]
-	}
 	clock := a.whiteClock
 	if side == chess.Black {
 		clock = a.blackClock
@@ -618,10 +613,10 @@ func (a *Arbiter) recordMove(side chess.Side, move string, info uci.AnalysisInfo
 		clock = 0
 	}
 	return MoveRecord{
-		Ply:        len(sans),
+		Ply:        a.game.PlyCount(),
 		Side:       side,
 		UCI:        move,
-		SAN:        san,
+		SAN:        a.game.LastSAN(),
 		Info:       info,
 		HasInfo:    hasInfo,
 		Elapsed:    elapsed,
@@ -674,7 +669,7 @@ func (a *Arbiter) checkAdjudication(rec MoveRecord) (chess.Outcome, chess.Reason
 	}
 
 	if a.cfg.DrawMoves > 0 && a.drawStreak >= a.cfg.DrawMoves &&
-		len(a.game.MovesUCI()) >= a.cfg.DrawMinPly {
+		a.game.PlyCount() >= a.cfg.DrawMinPly {
 		return chess.Drawn, chess.ReasonAdjudication, "", true
 	}
 
