@@ -43,6 +43,60 @@ func TestMultiPVContinuations(t *testing.T) {
 	}
 }
 
+func TestMultiPVThreadedCompletionAndStop(t *testing.T) {
+	for _, threads := range []int{1, 2, 4} {
+		t.Run(fmt.Sprint(threads), func(t *testing.T) {
+			var lines []string
+			a, err := newAdapter(func(line string) { lines = append(lines, line) }, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			command := func(line string) {
+				t.Helper()
+				if err := a.command(line); err != nil {
+					t.Fatal(err)
+				}
+			}
+			command(fmt.Sprintf("setoption name Threads value %d", threads))
+			command("setoption name MultiPV value 3")
+			// Finish, explicitly stop after depth two, then finish again on the
+			// same engine. Helper shutdown must not cancel a root round.
+			for _, stop := range []bool{false, true, false} {
+				lines = nil
+				rounds := 0
+				a.yield = func() {
+					rounds++
+					if stop && rounds == 2 {
+						command("stop")
+					}
+				}
+				command("go depth 3")
+				wantDepth := 3
+				if stop {
+					wantDepth = 2
+				}
+				if rounds != wantDepth {
+					t.Fatalf("stop=%v: got %d rounds, want %d: %v", stop, rounds, wantDepth, lines)
+				}
+				for rank := 1; rank <= 3; rank++ {
+					found := false
+					for _, line := range lines {
+						if strings.HasPrefix(line, fmt.Sprintf("info depth %d ", wantDepth)) && strings.Contains(line, fmt.Sprintf(" multipv %d ", rank)) {
+							found = true
+						}
+					}
+					if !found {
+						t.Fatalf("missing depth %d rank %d: %v", wantDepth, rank, lines)
+					}
+				}
+				if _, err := engine.ParseUCIMove(a.position, strings.TrimPrefix(lines[len(lines)-1], "bestmove ")); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 func TestExhaustedClocksWithLimits(t *testing.T) {
 	var lines []string
 	a, err := newAdapter(func(line string) { lines = append(lines, line) }, nil)

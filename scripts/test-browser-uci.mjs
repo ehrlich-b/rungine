@@ -61,6 +61,26 @@ try {
    const pv=row.split(' pv ')[1].split(' ');assert(pv.length>1,`missing continuation: ${row}`);
    const c=new Chess();for(const m of pv)c.move({from:m.slice(0,2),to:m.slice(2,4),promotion:m[4]});
   }
+  const threadedMulti=[];
+  for(const threads of [1,2,4]) {
+   await run('main',[`setoption name Threads value ${threads}`,'isready'],'readyok');
+   // Repeat on the same engine to exercise helper shutdown across searches.
+   for(let repeat=0;repeat<2;repeat++) {
+    const result=await run('main',['position startpos','go depth 3']);
+    const ranked=result.lines.filter(l=>l.startsWith('info depth 3 '));
+    assert.equal(ranked.length,3,JSON.stringify({threads,repeat,lines:result.lines}));
+    assert.deepEqual(ranked.map(l=>Number(l.match(/multipv (\d+)/)[1])),[1,2,3]);
+    const values=ranked.map(l=>Number(l.match(/score cp (-?\d+)/)[1]));
+    assert(values[0]>=values[1] && values[1]>=values[2]);
+    assert.equal(new Set(ranked.map(l=>l.split(' pv ')[1].split(' ')[0])).size,3);
+    for(const row of ranked) {
+     const c=new Chess();for(const m of row.split(' pv ')[1].split(' '))c.move({from:m.slice(0,2),to:m.slice(2,4),promotion:m[4]});
+    }
+    assert.equal(summary(result).bestmove,ranked[0].split(' pv ')[1].split(' ')[0]);
+    threadedMulti.push({threads,repeat,...result});
+   }
+  }
+  await run('main',['setoption name Threads value 1','isready'],'readyok');
   const exhausted=[];
   for(const width of [1,3])for(const side of ['w','b'])for(const limit of ['depth 10','nodes 1000000','movetime 1000 depth 10']) {
    await run('main',[`setoption name MultiPV value ${width}`,'isready'],'readyok');
@@ -87,7 +107,7 @@ try {
   }
   const movesToGo=summary(await run('main',['position startpos','go wtime 1000 btime 1000 winc 10 binc 10 movestogo 10 depth 4 nodes 10000']));
   assert(movesToGo.elapsed<1000);
-  save('protocol.json',{handshake:handshake.lines,multi:multi.lines,exhausted,zeroClocks,book,nodes,clocks,movesToGo});
+  save('protocol.json',{handshake:handshake.lines,multi:multi.lines,threadedMulti,exhausted,zeroClocks,book,nodes,clocks,movesToGo});
  } else if(mode==='early-stop') {
   const cases=[
    {position:'position fen 4k3/8/8/8/8/8/4q3/3RK3 w - - 0 1',expected:'e1e2'},

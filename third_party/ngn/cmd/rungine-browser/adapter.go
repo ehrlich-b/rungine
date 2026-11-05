@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/ehrlich-b/ngn/engine"
@@ -21,6 +22,7 @@ type adapter struct {
 	ownBook, useNNUE                    bool
 	emit                                func(string)
 	yield                               func()
+	cancelled                           atomic.Bool
 }
 
 func newAdapter(emit func(string), yield func()) (*adapter, error) {
@@ -113,9 +115,16 @@ func (a *adapter) command(line string) (err error) {
 	case "go":
 		return a.goSearch(words[1:])
 	case "stop":
-		a.searcher.RequestStop()
+		a.requestStop()
 	}
 	return err
+}
+
+func (a *adapter) requestStop() {
+	// The engine also sets helper stop flags when a threaded search completes.
+	// Keep UCI cancellation separate from that internal helper lifecycle.
+	a.cancelled.Store(true)
+	a.searcher.RequestStop()
 }
 
 func (a *adapter) setOption(words []string) error {
@@ -275,6 +284,7 @@ func (a *adapter) goSearch(words []string) error {
 	if err != nil {
 		return err
 	}
+	a.cancelled.Store(false)
 	a.searcher.ClearStop()
 	legal := engine.GenerateLegalMoves(a.position)
 	if len(legal) == 0 {
@@ -347,7 +357,7 @@ func (a *adapter) searchMulti(legal []engine.Move, depth int, tm *engine.TimeMan
 	for d := 1; d <= depth; d++ {
 		rows := make([]engine.SearchInfo, 0, len(legal))
 		for _, m := range legal {
-			if a.searcher.StopRequested() || (limit > 0 && nodes >= limit) || (tm != nil && tm.ShouldStopSearch(d)) {
+			if a.cancelled.Load() || (limit > 0 && nodes >= limit) || (tm != nil && tm.ShouldStopSearch(d)) {
 				return best
 			}
 			p := a.position.Copy()

@@ -104,6 +104,8 @@ child; deeper rounds search its replies. Scores are converted back to the root
 side's perspective, including mate distance. Only completed rounds are published,
 with distinct moves, searched continuations and `multipv 1`, `2`, etc.; interrupted rounds retain the last
 complete result. This costs more than single-PV search, especially at large widths.
+UCI cancellation is tracked separately from the engine's helper shutdown flags,
+so threaded child searches can complete every requested MultiPV round.
 
 The supervisor keeps the latest completed rank-one PV, or a legal move for the
 current position until that first PV completes. This includes initialization

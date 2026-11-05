@@ -38,7 +38,7 @@ func main() {
 		}
 		return nil
 	}))
-	js.Global().Set("ngnStop", js.FuncOf(func(_ js.Value, args []js.Value) any { a.searcher.RequestStop(); return nil }))
+	js.Global().Set("ngnStop", js.FuncOf(func(_ js.Value, args []js.Value) any { a.requestStop(); return nil }))
 	js.Global().Set("ngnCooperative", js.FuncOf(func(_ js.Value, args []js.Value) any { cooperative = args[0].Bool(); return nil }))
 	select {}
 }
