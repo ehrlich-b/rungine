@@ -42,6 +42,7 @@ test('UCI stop interrupts a deep search and can restart', async ({ page }) => {
     });
     worker.postMessage('position startpos');
     await wait('go infinite', line => line.startsWith('info depth 1 '));
+    await wait('isready', line => line === 'readyok');
     const at = performance.now();
     const stopped = await wait('stop', line => line.startsWith('bestmove '));
     const elapsed = performance.now() - at;
@@ -50,10 +51,44 @@ test('UCI stop interrupts a deep search and can restart', async ({ page }) => {
     worker.postMessage('quit');
     return { stopped, elapsed, restarted };
   });
-  expect(result.elapsed).toBeLessThan(500);
+  expect(result.elapsed).toBeLessThan(100);
   expect(result.stopped).toMatch(/^bestmove [a-h][1-8][a-h][1-8]/);
   expect(result.restarted).toBe('bestmove d1d8');
   await test.info().attach('stop-timing', { body: JSON.stringify(result), contentType: 'application/json' });
+});
+
+test('UCI options and ranked MultiPV lines use real Wasm', async ({ page }) => {
+  await page.goto('/#/analyze');
+  const result = await page.evaluate(async () => {
+    const worker = new Worker('/engine/ngn-worker.js');
+    const lines: string[] = [];
+    return new Promise<string[]>((resolve, reject) => {
+      const timer = setTimeout(() => { worker.terminate(); reject(new Error(lines.join('\n'))); }, 20000);
+      worker.onmessage = ({ data }) => {
+        lines.push(data);
+        if (data === 'uciok') {
+          worker.postMessage('setoption name Hash value 8');
+          worker.postMessage('setoption name MultiPV value 3');
+          worker.postMessage('ucinewgame');
+          worker.postMessage('position startpos');
+          worker.postMessage('go depth 3');
+        }
+        if (data.startsWith('bestmove ')) {
+          clearTimeout(timer); worker.terminate(); resolve(lines);
+        }
+      };
+      worker.postMessage('uci');
+    });
+  });
+  for (const name of ['Hash', 'Threads', 'Move Overhead', 'OwnBook', 'EvalFile', 'UseNNUE', 'MultiPV']) {
+    expect(result.some(line => line.startsWith(`option name ${name} type `))).toBeTruthy();
+  }
+  const rows = result.filter(line => line.startsWith('info depth 3 '));
+  expect(rows.map(line => Number(line.match(/multipv (\d+)/)![1]))).toEqual([1, 2, 3]);
+  expect(new Set(rows.map(line => line.split(' pv ')[1].split(' ')[0])).size).toBe(3);
+  const scores = rows.map(line => Number(line.match(/score cp (-?\d+)/)![1]));
+  expect(scores[0]).toBeGreaterThanOrEqual(scores[1]);
+  expect(scores[1]).toBeGreaterThanOrEqual(scores[2]);
 });
 
 test('stop during loading cancels the pending search', async ({ page }) => {

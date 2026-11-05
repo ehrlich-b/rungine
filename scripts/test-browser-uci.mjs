@@ -1,0 +1,138 @@
+// Bounded real-Wasm acceptance fragments. Evidence must live outside the checkout.
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { spawn, execFileSync } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import { chromium } from '../frontend/node_modules/playwright/index.mjs';
+import { Chess } from '../frontend/node_modules/chess.js/dist/esm/chess.js';
+
+const mode=process.argv[2], root=resolve(import.meta.dirname,'..');
+const out=resolve(process.env.UCI_EVIDENCE || resolve(root,'../evidence'));
+assert(!out.startsWith(root+'/'), 'keep evidence outside checkout');
+mkdirSync(out,{recursive:true});
+const fixture=JSON.parse(readFileSync(resolve(root,'scripts/fixtures/browser-uci.json')));
+const server=spawn(process.execPath,['node_modules/vite/bin/vite.js','preview','--host','127.0.0.1','--port','5193','--strictPort'],{cwd:resolve(root,'frontend'),stdio:['ignore','pipe','pipe']});
+let serverLog=''; server.stdout.on('data',d=>serverLog+=d); server.stderr.on('data',d=>serverLog+=d);
+let browser;
+const save=(name,data)=>{writeFileSync(resolve(out,name),JSON.stringify(data,null,2)+'\n');console.log(name,JSON.stringify(data).slice(0,500));};
+try {
+ for(let i=0;i<100;i++) {try {if((await fetch('http://127.0.0.1:5193')).ok)break;}catch{} await new Promise(r=>setTimeout(r,50));}
+ browser=await chromium.launch({headless:true});
+ const page=await browser.newPage(); await page.goto('http://127.0.0.1:5193');
+ await page.evaluate(()=>{
+  const clients=new Map(); window.uciClients=clients;
+  window.newUCI=async(id,cooperative=false)=>{
+   const worker=new Worker('/engine/ngn-worker.js'+(cooperative?'?cooperative':''));
+   const client={worker,lines:[],pending:null};clients.set(id,client);
+   worker.onmessage=({data})=>{client.lines.push(data);if(client.pending?.predicate(data)) {const p=client.pending;client.pending=null;clearTimeout(p.timer);p.resolve({lines:client.lines.slice(p.offset),elapsed:performance.now()-p.at});}};
+   worker.onerror=e=>client.pending?.reject(new Error(e.message));
+   return window.runUCI(id,['uci','isready'],'readyok');
+  };
+  window.runUCI=(id,commands,until='bestmove ')=>(new Promise((resolve,reject)=>{
+   const c=clients.get(id); const offset=c.lines.length,at=performance.now();
+   const timer=setTimeout(()=>reject(new Error('UCI timeout: '+c.lines.slice(offset).join('\n'))),120000);
+   c.pending={resolve,reject,offset,at,timer,predicate:l=>l.startsWith(until)};
+   for(const cmd of commands)c.worker.postMessage(cmd);
+  }));
+  window.closeUCI=id=>{clients.get(id)?.worker.terminate();clients.delete(id);};
+ });
+ const init=(id,coop=false)=>page.evaluate(({id,coop})=>window.newUCI(id,coop),{id,coop});
+ const run=(id,commands,until)=>page.evaluate(({id,commands,until})=>window.runUCI(id,commands,until),{id,commands,until});
+ const close=id=>page.evaluate(id=>window.closeUCI(id),id);
+ const summary=result=>{
+  const infos=result.lines.filter(l=>/^info depth /.test(l)); const info=infos.at(-1)||'';
+  return {bestmove:result.lines.findLast(l=>l.startsWith('bestmove '))?.split(' ')[1],depth:Number(info.match(/depth (\d+)/)?.[1]||0),score:info.match(/score ((?:cp|mate) -?\d+)/)?.[1],nodes:Number(info.match(/nodes (\d+)/)?.[1]||0),elapsed:result.elapsed,info};
+ };
+ if(mode==='protocol') {
+  const handshake=await init('main');
+  const options=handshake.lines.filter(l=>l.startsWith('option name '));
+  for(const name of ['Hash','Threads','MultiPV','Move Overhead','OwnBook','EvalFile','UseNNUE','LMPBase']) assert(options.some(l=>l.startsWith(`option name ${name} `)),name);
+  await run('main',['setoption name Hash value 8','setoption name Threads value 2','setoption name Move Overhead value 0','setoption name UseNNUE value false','setoption name OwnBook value true','isready'],'readyok');
+  const book=summary(await run('main',['position startpos','go depth 3']));assert(book.bestmove!=='0000');
+  await run('main',['setoption name Threads value 1','setoption name UseNNUE value true','setoption name OwnBook value false','setoption name EvalFile value <embedded>','setoption name MultiPV value 3','isready'],'readyok');
+  const multi=await run('main',['position startpos','go depth 3']);
+  const rows=multi.lines.filter(l=>l.startsWith('info depth 3 '));
+  assert.equal(rows.length,3,multi.lines.join('\n'));
+  assert.deepEqual(rows.map(l=>Number(l.match(/multipv (\d+)/)[1])),[1,2,3]);
+  assert.equal(new Set(rows.map(l=>l.match(/pv ([a-h][1-8][a-h][1-8])/)[1])).size,3);
+  const scores=rows.map(l=>Number(l.match(/score cp (-?\d+)/)[1])); assert(scores[0]>=scores[1] && scores[1]>=scores[2]);
+  for(const row of rows) {const c=new Chess();for(const m of row.split(' pv ')[1].split(' '))c.move({from:m.slice(0,2),to:m.slice(2,4),promotion:m[4]});}
+  await run('main',['setoption name MultiPV value 1','ucinewgame','isready'],'readyok');
+  const nodes=summary(await run('main',['position startpos','go nodes 1000'])); assert(nodes.nodes<=1000);assert(nodes.bestmove!=='0000');
+  const clockGame=new Chess(),clocks=[];let white=1000,black=1000;
+  for(let i=0;i<30;i++) {
+   const side=clockGame.turn(); const remaining=side==='w'?white:black;
+   const result=summary(await run('main',[`position fen ${clockGame.fen()}`,`go wtime ${Math.floor(white)} btime ${Math.floor(black)} winc 10 binc 10`]));
+   assert(result.elapsed<remaining,JSON.stringify(result));
+   clockGame.move({from:result.bestmove.slice(0,2),to:result.bestmove.slice(2,4),promotion:result.bestmove[4]});
+   if(side==='w')white-=result.elapsed-10;else black-=result.elapsed-10;
+   clocks.push({...result,side,remaining,white,black});
+  }
+  const movesToGo=summary(await run('main',['position startpos','go wtime 1000 btime 1000 winc 10 binc 10 movestogo 10 depth 4 nodes 10000']));
+  assert(movesToGo.elapsed<1000);
+  save('protocol.json',{handshake:handshake.lines,multi:multi.lines,book,nodes,clocks,movesToGo});
+ } else if(mode==='hash') {
+  await init('kept');await run('kept',['setoption name Move Overhead value 0','isready'],'readyok');const pairs=[];
+  // Same 40 positions, paired in alternating order; each fresh worker loads its
+  // evaluator before go so startup is excluded from the 200ms search budget.
+  for(let i=0;i<fixture.replay.length;i++) {
+   await init('fresh');
+   await run('fresh',['setoption name Move Overhead value 0','isready'],'readyok');
+   const commands=[`position fen ${fixture.replay[i].fen}`,'go movetime 200'];
+   let kept,fresh;
+   if(i%2) {fresh=summary(await run('fresh',commands));kept=summary(await run('kept',commands));}
+   else {kept=summary(await run('kept',commands));fresh=summary(await run('fresh',commands));}
+   await close('fresh'); pairs.push({ply:i,fen:fixture.replay[i].fen,kept,fresh});
+  }
+  const mean=key=>pairs.reduce((s,p)=>s+p[key].depth,0)/pairs.length;
+  const result={moveTime:200,plies:40,keptAverageDepth:mean('kept'),freshAverageDepth:mean('fresh'),pairs};
+  save('hash-reuse.json',result);assert(result.keptAverageDepth>result.freshAverageDepth,JSON.stringify(result));
+ } else if(mode==='stop') {
+  await init('plain');await init('cooperative',true);const timings=[];
+  for(const id of ['plain','cooperative']) {
+   for(let i=0;i<4;i++) {
+    await run(id,['ucinewgame','position startpos','go infinite'],'info depth 4 ');
+    const stopped=await run(id,['stop']); if(id==='plain')assert(stopped.elapsed<100,JSON.stringify(stopped));
+    const restart=summary(await run(id,['position fen 6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1','go depth 3']));assert.equal(restart.bestmove,'d1d8');
+    timings.push({id,elapsed:stopped.elapsed,bestmove:summary(stopped).bestmove,restart});
+   }
+  }
+  const warmups=[];
+  for(let i=0;i<2;i++)for(const id of ['plain','cooperative'])warmups.push({id,...summary(await run(id,['ucinewgame','position startpos','go nodes 30000']))});
+  const trials=[];
+  for(let i=0;i<8;i++) {
+   const order=i%2?['cooperative','plain']:['plain','cooperative'];const trial={};
+   for(const id of order) trial[id]=summary(await run(id,['ucinewgame','position startpos','go nodes 30000']));
+   trials.push(trial);
+  }
+  const rate=id=>trials.reduce((s,t)=>s+30000/t[id].elapsed*1000,0)/trials.length;
+  const pairedLosses=trials.map(t=>1-t.plain.elapsed/t.cooperative.elapsed).sort((a,b)=>a-b);
+  const loss=(pairedLosses[3]+pairedLosses[4])/2;
+  save('stop-decision.json',{method:'median paired NPS loss after two warmups per worker',timings,warmups,trials,pairedLosses,plainNps:rate('plain'),cooperativeNps:rate('cooperative'),loss,decision:loss>0.02?'kill':'cooperative'});
+  assert(loss>0.02,'remeasure the production kill policy: cooperative loss is within 2%');
+ } else if(mode==='parity') {
+  const scratch=resolve(out,'../scratch');mkdirSync(scratch,{recursive:true});
+  const binary=resolve(scratch,'ngn-native');
+  execFileSync('go',['build','-p','2','-o',binary,'./cmd/rungine-browser'],{cwd:resolve(root,'third_party/ngn'),stdio:'inherit'});
+  const native=spawn(binary,[],{stdio:['pipe','pipe','inherit']});
+  const reader=createInterface({input:native.stdout});let lines=[],pending;
+  reader.on('line',line=>{lines.push(line);if(pending && line.startsWith(pending.until)){const p=pending;pending=null;clearTimeout(p.timer);p.resolve({lines:lines.slice(p.offset),elapsed:0});}});
+  const nativeRun=(commands,until='bestmove ')=>new Promise((resolve,reject)=>{const offset=lines.length;const timer=setTimeout(()=>reject(new Error('native timeout')),120000);pending={offset,until,resolve,timer};native.stdin.write(commands.join('\n')+'\n');});
+  try {
+   await init('wasm');await nativeRun(['uci','setoption name Hash value 16','isready'],'readyok');
+   const pairs=[];
+   for(const fen of fixture.parity) {
+    const commands=['ucinewgame',`position fen ${fen}`,'go depth 10'];
+    const wasm=summary(await run('wasm',commands)),reference=summary(await nativeRun(commands));
+    pairs.push({fen,wasm,native:reference});
+    writeFileSync(resolve(out,'parity.json'),JSON.stringify({depth:10,positions:pairs.length,pairs},null,2)+'\n');
+    for(const key of ['depth','bestmove','score','nodes'])assert.equal(wasm[key],reference[key],`${fen}: ${key}`);
+   }
+  console.log('Parity matched bestmove, score and nodes on',pairs.length,'FENs at depth 10');
+  } finally {native.stdin.write('quit\n');native.stdin.end();native.kill();reader.close();}
+ } else throw new Error('mode must be protocol, hash, stop or parity');
+} finally {
+ await browser?.close();server.kill();
+ writeFileSync(resolve(out,`server-${mode}.log`),serverLog);
+}

@@ -31,8 +31,10 @@ To use the development server, run `npm run build:engine --prefix frontend`
 once before `npm run dev --prefix frontend`. Paths support Vite's base URL.
 No cross-origin isolation, SharedArrayBuffer, executable download at runtime,
 or remote chess engine is required. The first search downloads the local
-WASM asset (about 11 MB uncompressed); each search uses one CPU and a 16 MB
-transposition table plus engine and Go runtime memory.
+WASM asset (about 11 MB uncompressed); the default is one Go search worker and a 16 MB transposition table, plus
+engine and Go runtime memory. Hash and Threads are configurable; Go Wasm
+executes on one browser worker CPU even when Threads is greater than one.
+The embedded evaluator is decoded once per worker lifetime.
 
 ## Provenance
 
@@ -54,29 +56,65 @@ NGN's GPLv3 license and upstream third-party notices are in that directory's
 const engine = new Worker('/engine/ngn-worker.js');
 engine.onmessage = ({ data: line }) => console.log(line);
 engine.postMessage('uci');                 // id name, id author, uciok
-engine.postMessage('isready');             // readyok
+engine.postMessage('isready');             // readyok after Wasm initialization
+engine.postMessage('setoption name Hash value 32');
+engine.postMessage('setoption name MultiPV value 3');
+engine.postMessage('ucinewgame');           // clear game-scoped hash and histories
 engine.postMessage('position startpos moves e2e4');
 // Or: position fen <six-field FEN> [moves <UCI moves>]
 engine.postMessage('go depth 4');           // info ... score cp|mate ... pv ...; bestmove
 engine.postMessage('go movetime 1000');
+engine.postMessage('go wtime 1000 btime 1000 winc 10 binc 10 movestogo 30');
+engine.postMessage('go nodes 10000 depth 10');
 engine.postMessage('stop');                // immediate bestmove from the latest completed PV
 engine.postMessage('quit');
 ```
 
-Each input/output message is one UCI string. Supported commands are `uci`,
-`isready`, `ucinewgame`, `position`, `go depth`, `go movetime`, `go infinite`,
-`stop` and `quit`; engine options, MultiPV, pondering and tournament time
-controls are outside this adapter. `isready` means the command dispatcher is
-ready; WASM initializes on `go`. The default search ceiling is depth 64.
-Terminal positions return `bestmove 0000`. Invalid positions and load failures
-produce `info string` diagnostics. `stop` during initialization returns `0000`.
+Each input/output message is one UCI string. `uci` advertises Hash (1–1024 MB,
+16 MB default), MultiPV (1–256), Threads, Move Overhead, OwnBook, EvalFile,
+UseNNUE and every upstream tunable search parameter. `setoption name ... value ...`
+applies those options while idle; numeric options clamp to their advertised ranges.
+OwnBook is opt-in. UseNNUE=false selects the engine's HCE. EvalFile accepts the
+embedded default, `<embedded>`, `<empty>` or an empty value; an unavailable external
+file produces a diagnostic and retains the embedded network. Browser workers have
+no native filesystem. No external network is fetched for EvalFile.
 
-The public worker supervises a child worker that owns Go and its synchronous
-search. Stopping terminates the child before acknowledging `bestmove`; it
-never waits for Go's search loop to yield. A new search creates fresh engine
-state. The UI discards all messages from an obsolete session, clears its
-score and arrow immediately, and allows a new search while the old worker
-shuts down. Frontend chess rules and PGN replay use chess.js when the native
+`go` accepts wtime, btime, winc, binc, movestogo, nodes, depth, movetime and
+infinite, including combined limits. Clock values are milliseconds. The upstream
+time manager allocates the side-to-move budget and reserves Move Overhead
+(default 100 ms); zero overhead is useful for controlled movetime measurements.
+Pure depth/node searches have no clock deadline. The default depth ceiling is the
+engine's MaximumDepth. Terminal positions return `bestmove 0000`. Invalid input
+and load failures produce `info string` diagnostics. `isready` waits for worker
+initialization and prior configuration. During an active search, the supervisor answers `isready` immediately without
+stopping the search.
+
+One search engine, evaluator and transposition table survive completed searches
+and `position` commands. `ucinewgame` clears game-scoped hash/history without
+reloading the evaluator. Hash resize, evaluator changes, an explicit stop or
+replacing an unfinished search can invalidate the table. Options are replayed
+when a stopped worker is recreated. The position is submitted before every go.
+
+MultiPV=1 uses the upstream iterative search directly. Because the engine exposes
+no root-move exclusion API, MultiPV>1 searches each legal child with the shared
+engine and ranks complete rounds of equal depth. Depth one evaluates each legal
+child; deeper rounds search its replies. Scores are converted back to the root
+side's perspective, including mate distance. Only completed rounds are published,
+with distinct moves and `multipv 1`, `2`, etc.; interrupted rounds retain the last
+complete result. This costs more than single-PV search, especially at large widths.
+
+The supervisor returns `bestmove` from the latest completed rank-one PV on stop
+and terminates the synchronous child immediately; stopping during initialization
+returns `0000`. The next go initializes a new child. The callback-yield experiment
+(`ngn-worker.js?cooperative`) sleeps 1 ms after each completed iteration, allowing
+`ngnStop` to request cancellation while keeping the engine. A 70 ms supervisor
+fallback bounds slow iterations. Eight paired 30,000-node trials, following two warmups per worker, measured a
+median paired throughput loss above the 2% allowance, so production
+keeps immediate termination. This experiment is reproducible with the command below;
+its measured timings and decision are written to `stop-decision.json`.
+
+The UI discards all messages from an obsolete session, clears its score and arrow
+immediately, and allows a new search while the old worker shuts down. Frontend chess rules and PGN replay use chess.js when the native
 Wails move service is absent. Native analysis engine controls remain available.
 
 ## Headless checks
@@ -94,3 +132,23 @@ game fixtures and the real worker. Screenshots cover 390 and 1440 px, with
 0, 1, 8 and 12 moves/workspaces and long game names. Browser PGN import follows the mainline;
 native import also preserves variations. Browser PGN export downloads a file. Eight workspace titles
 and eight PV moves are shown initially, with `+N more` inline.
+
+The bounded UCI fragments also run actual Chromium and write evidence outside the
+checkout (default `../evidence`; override with `UCI_EVIDENCE`):
+
+```sh
+PLAYWRIGHT_BROWSERS_PATH=/work/cache/ms-playwright node scripts/test-browser-uci.mjs protocol
+PLAYWRIGHT_BROWSERS_PATH=/work/cache/ms-playwright node scripts/test-browser-uci.mjs hash
+PLAYWRIGHT_BROWSERS_PATH=/work/cache/ms-playwright node scripts/test-browser-uci.mjs stop
+PLAYWRIGHT_BROWSERS_PATH=/work/cache/ms-playwright node scripts/test-browser-uci.mjs parity
+(cd third_party/ngn && go test -p 2 ./cmd/rungine-browser)
+```
+
+`protocol.json` records the options, three ranked lines and 30 consecutive moves
+with decrementing 1,000 ms clocks and 10 ms increments. `hash-reuse.json` pairs
+40 replay positions at go movetime 200, with zero Move Overhead, against a newly
+initialized engine each move. Orders alternate to limit timing bias. `parity.json`
+compares bestmove, score and nodes on 20 late-game FENs at requested depth 10
+against the unmodified engine's native UCI with the same embedded net and 16 MB
+hash. Fixtures are derived from the stored ngn–Berserk game. These are acceptance
+fragments, not playing-strength benchmarks.
