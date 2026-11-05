@@ -42,7 +42,7 @@ const (
 type CastlingRights byte
 
 const (
-	NoCastling CastlingRights = 0
+	NoCastling    CastlingRights = 0
 	WhiteKingSide CastlingRights = 1 << iota
 	WhiteQueenSide
 	BlackKingSide
@@ -57,22 +57,22 @@ const NoSquare Square = -1
 
 // Position represents a chess position.
 type Position struct {
-	Board         [64]Piece      // Board[0] = a1, Board[63] = h8
+	Board         [64]Piece // Board[0] = a1, Board[63] = h8
 	SideToMove    Color
 	Castling      CastlingRights
-	EnPassant     Square         // En passant target square, or NoSquare
-	HalfmoveClock int            // Halfmove clock for 50-move rule
-	FullmoveNum   int            // Fullmove number
+	EnPassant     Square // En passant target square, or NoSquare
+	HalfmoveClock int    // Halfmove clock for 50-move rule
+	FullmoveNum   int    // Fullmove number
 }
 
 var (
-	ErrInvalidFEN          = errors.New("invalid FEN string")
+	ErrInvalidFEN            = errors.New("invalid FEN string")
 	ErrInvalidPiecePlacement = errors.New("invalid piece placement")
-	ErrInvalidSideToMove   = errors.New("invalid side to move")
-	ErrInvalidCastling     = errors.New("invalid castling rights")
-	ErrInvalidEnPassant    = errors.New("invalid en passant square")
-	ErrInvalidHalfmove     = errors.New("invalid halfmove clock")
-	ErrInvalidFullmove     = errors.New("invalid fullmove number")
+	ErrInvalidSideToMove     = errors.New("invalid side to move")
+	ErrInvalidCastling       = errors.New("invalid castling rights")
+	ErrInvalidEnPassant      = errors.New("invalid en passant square")
+	ErrInvalidHalfmove       = errors.New("invalid halfmove clock")
+	ErrInvalidFullmove       = errors.New("invalid fullmove number")
 )
 
 // pieceFromChar maps FEN piece characters to Piece values.
@@ -91,11 +91,15 @@ var charFromPiece = map[Piece]byte{
 	BlackRook: 'r', BlackQueen: 'q', BlackKing: 'k',
 }
 
-// Parse parses a FEN string into a Position.
+// Parse parses FEN syntax into a Position without checking chess reachability.
+// Four to six fields are accepted; omitted clocks default to 0 and 1.
+// Clocks must contain only ASCII decimal digits and fit in an int, with a
+// halfmove clock of at least zero and a fullmove number of at least one.
+// On error, Parse returns a nil position.
 func Parse(fen string) (*Position, error) {
 	fields := strings.Fields(fen)
-	if len(fields) < 4 {
-		return nil, fmt.Errorf("%w: expected at least 4 fields, got %d", ErrInvalidFEN, len(fields))
+	if len(fields) < 4 || len(fields) > 6 {
+		return nil, fmt.Errorf("%w: expected 4 to 6 fields, got %d", ErrInvalidFEN, len(fields))
 	}
 
 	pos := &Position{
@@ -131,8 +135,8 @@ func Parse(fen string) (*Position, error) {
 
 	// Parse halfmove clock (optional)
 	if len(fields) >= 5 {
-		hm, err := strconv.Atoi(fields[4])
-		if err != nil || hm < 0 {
+		hm, ok := parseCounter(fields[4], 0)
+		if !ok {
 			return nil, fmt.Errorf("%w: got %q", ErrInvalidHalfmove, fields[4])
 		}
 		pos.HalfmoveClock = hm
@@ -140,14 +144,29 @@ func Parse(fen string) (*Position, error) {
 
 	// Parse fullmove number (optional)
 	if len(fields) >= 6 {
-		fm, err := strconv.Atoi(fields[5])
-		if err != nil || fm < 1 {
+		fm, ok := parseCounter(fields[5], 1)
+		if !ok {
 			return nil, fmt.Errorf("%w: got %q", ErrInvalidFullmove, fields[5])
 		}
 		pos.FullmoveNum = fm
 	}
 
 	return pos, nil
+}
+
+// parseCounter checks decimal syntax before conversion, which also bounds the
+// value to the public Position fields' int type. Atoi alone accepts signs.
+func parseCounter(s string, min int) (int, bool) {
+	if s == "" {
+		return 0, false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.Atoi(s)
+	return n, err == nil && n >= min
 }
 
 // parsePiecePlacement parses the piece placement field (first field of FEN).
