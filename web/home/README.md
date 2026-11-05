@@ -11,7 +11,7 @@ nice -n 10 python3 -m http.server 8000 --bind 127.0.0.1 --directory web/home/dis
 ```
 
 Open `http://127.0.0.1:8000/`. The home page stays below 200,000 bytes;
-**Analyze** opens `analyze.html` inside the current frame. Both pages carry the
+**Analyze** opens `analyze.html` inside the current frame and starts the shown position. Both pages carry the
 two checked-in NGN games. Their URL fragment records the game ID and mainline
 ply, for example `#game=black-marlin&ply=40`. **Games** returns to that position.
 Without `--with-engine`, the builder produces the viewer page without its
@@ -43,7 +43,7 @@ PLAYWRIGHT_BROWSERS_PATH=/work/cache/ms-playwright nice -n 10 node web/home/test
 
 The loopback parent reproduces the desk's exact `allow-scripts allow-popups`
 sandbox, without `allow-same-origin`. The functional fragment starts at NGN vs
-Black Marlin ply 40, measures click-to-score/PV/arrow and stop, checks retargeting,
+Black Marlin ply 40, measures home-link click-to-score/PV/arrow (including navigation) and stop, checks retargeting,
 rapid navigation, startup cancellation, game switching and return navigation,
 and records real worker termination and all network requests. Layout captures
 use the desk's 16:10 frame at 390 and 1440 pixels, light and dark themes, with

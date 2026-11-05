@@ -40,12 +40,13 @@ async function open(page) {
   let frame=frameOf(page);
   await frame.locator('rungine-viewer [data-ply="40"]').waitFor();
   assert.equal(await frame.locator('#destination').getAttribute('href'),origin+'/analyze.html#game=black-marlin&ply=40');
+  const clickedAt=Date.now();
   await frame.locator('#destination').click();
   await frame.locator('#analyze').waitFor();
   await frame.locator('rungine-viewer [data-ply="40"]').waitFor();
   assert.equal(page.url(),origin+'/parent.html','navigation stays inside the frame');
   assert.equal(await frame.locator('body').evaluate(()=>self.origin),'null');
-  return frame;
+  return {frame,clickedAt};
 }
 async function waitLine(frame,fen) {
   await frame.locator('#engine[data-fen]').waitFor({timeout:6000}).catch(async error => {
@@ -88,34 +89,31 @@ try {
     };
   });
   const page=await context.newPage();
-  const frame=await open(page);
+  const {frame,clickedAt}=await open(page);
   const requestsAtLoad=report.requests.length;
   assert.equal(await frame.locator('#destination').getAttribute('href'),origin+'/index.html#game=black-marlin&ply=40');
   await frame.locator('body').evaluate(() => {
-    window.analysisObservations={stale:[],clears:[],clicked:0,firstLine:0};
+    window.analysisObservations={stale:[],clears:[]};
     const viewer=document.querySelector('rungine-viewer');
     const observe=()=>{
       const board=viewer.shadowRoot.querySelector('[data-fen]');
       const shown=document.querySelector('#engine').dataset.fen;
       if(shown && (shown!==board.dataset.fen || shown!==board.dataset.analysisFen))window.analysisObservations.stale.push({shown,board:board.dataset.fen,arrow:board.dataset.analysisFen});
-      if(shown && viewer.shadowRoot.querySelector('.arrows line') && !window.analysisObservations.firstLine)window.analysisObservations.firstLine=performance.now();
     };
     new MutationObserver(observe).observe(document.body,{subtree:true,childList:true,attributes:true,characterData:true});
     new MutationObserver(observe).observe(viewer.shadowRoot,{subtree:true,childList:true,attributes:true,characterData:true});
     viewer.addEventListener('rungine-position',()=>{
       window.analysisObservations.clears.push({score:document.querySelector('#score').textContent,fen:document.querySelector('#engine').dataset.fen||null,arrows:viewer.shadowRoot.querySelectorAll('.arrows line').length});
     });
-    document.querySelector('#analyze').addEventListener('click',()=>{window.analysisObservations.clicked=performance.now();},{once:true,capture:true});
   });
   const pgn=await readFile('web/examples/ngn/ngn-vs-black-marlin.pgn','utf8');
   const game=new Chess();game.loadPgn(pgn);
   const history=game.history({verbose:true});
   const position=history[39].after;
-  await frame.locator('#analyze').click();
   const first=await waitLine(frame,position);
-  const timing=await frame.locator('body').evaluate(()=>window.analysisObservations.firstLine-window.analysisObservations.clicked);
+  const timing=Date.now()-clickedAt;
   assert(timing>0 && timing<6000,`${timing} ms`);
-  report.checks.push({name:'ply40-click-to-score-pv-arrow',elapsedMs:timing,...first});
+  report.checks.push({name:'ply40-home-link-click-to-score-pv-arrow',elapsedMs:timing,...first});
   await page.waitForTimeout(300);
   for (const ply of [41,42,43]) {
     await frame.getByRole('button',{name:'Next move',exact:true}).click();
@@ -164,8 +162,7 @@ try {
   for(const theme of ['light','dark'])for(const width of [390,1440]) {
     const height=Math.round(width*10/16);
     const context=await browser.newContext({viewport:{width,height},colorScheme:theme});
-    const page=await context.newPage();const frame=await open(page);
-    await frame.locator('#analyze').click();
+    const page=await context.newPage();const {frame,clickedAt}=await open(page);
     const fen=await frame.locator('rungine-viewer [data-fen]').getAttribute('data-fen');
     await waitLine(frame,fen);
     const dimensions=await bounds(frame,width,height);

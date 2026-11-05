@@ -35,7 +35,7 @@ try{
     await new Promise(async(resolve,reject)=>{
       const timeout=setTimeout(()=>reject(new Error('video playback timed out')),30000);
       video.onerror=()=>reject(new Error('recorded video failed to decode'));
-      video.onended=()=>{clearTimeout(timeout);if(count%100)sheets.push(canvas.toDataURL('image/png'));resolve();};
+      video.onended=()=>{clearTimeout(timeout);if(count)sheets.push(canvas.toDataURL('image/png'));resolve();};
       const frame=(_now,metadata)=>{
         if(count && count%100===0){sheets.push(canvas.toDataURL('image/png'));nextSheet();}
         const index=count%100,x=index%10*192,y=Math.floor(index/10)*138;
@@ -57,6 +57,7 @@ try{
     const name=`video-${index+1}.png`;
     await writeFile(resolve(scratch,name),Buffer.from(url.split(',')[1],'base64'));contactSheets.push(name);
   }
+  assert.equal(contactSheets.length,Math.ceil(video.presentedFrames/100));
   delete video.sheets;
   for(let at=0;at<report.screenshots.length;at+=6){
     const names=report.screenshots.slice(at,at+6);

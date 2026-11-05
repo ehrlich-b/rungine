@@ -11,7 +11,7 @@ const panel = document.querySelector<HTMLElement>('#engine')!;
 const workerURL = URL.createObjectURL(new Blob([ngnWorkerSource], {type:'text/javascript'}));
 let modulePromise: Promise<WebAssembly.Module> | undefined;
 let worker: Worker | undefined;
-let generation = 0, active = false, visibleMoves = 8;
+let generation = 0, active = true, visibleMoves = 8;
 let fen = viewer.shadowRoot?.querySelector<HTMLElement>('[data-fen]')?.dataset.fen || '';
 let line: EngineLine | null = null;
 
@@ -99,3 +99,8 @@ button.onclick = () => {
   else { cancel(); clear(); status.textContent = 'Stopped'; }
 };
 addEventListener('pagehide', () => { active = false; cancel(); URL.revokeObjectURL(workerURL); });
+
+// Opening Analyze is the user action that starts the shown position.
+button.textContent = 'Stop';
+button.setAttribute('aria-pressed','true');
+if (fen) void search();
