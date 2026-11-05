@@ -1,9 +1,6 @@
 package registry
 
 import (
-	"archive/tar"
-	"archive/zip"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -22,8 +19,8 @@ import (
 )
 
 var (
-	ErrHashMismatch   = errors.New("SHA256 hash mismatch")
-	ErrInvalidArchive = errors.New("invalid archive format")
+	ErrHashMismatch     = errors.New("SHA256 hash mismatch")
+	ErrInvalidArchive   = errors.New("invalid archive format")
 	ErrValidationFailed = errors.New("engine validation failed")
 )
 
@@ -272,126 +269,15 @@ func (i *Installer) extract(archivePath, destDir, binaryName, format string) (st
 }
 
 func (i *Installer) extractZip(archivePath, destDir, binaryName string) (string, error) {
-	r, err := zip.OpenReader(archivePath)
-	if err != nil {
-		return "", fmt.Errorf("open zip: %w", err)
-	}
-	defer r.Close()
-
-	var binaryPath string
-	for _, f := range r.File {
-		destPath := filepath.Join(destDir, f.Name)
-
-		// Security check: prevent path traversal
-		if !strings.HasPrefix(destPath, filepath.Clean(destDir)+string(os.PathSeparator)) {
-			continue
-		}
-
-		if f.FileInfo().IsDir() {
-			os.MkdirAll(destPath, 0755)
-			continue
-		}
-
-		if err := os.MkdirAll(filepath.Dir(destPath), 0755); err != nil {
-			return "", err
-		}
-
-		outFile, err := os.Create(destPath)
-		if err != nil {
-			return "", err
-		}
-
-		rc, err := f.Open()
-		if err != nil {
-			outFile.Close()
-			return "", err
-		}
-
-		_, err = io.Copy(outFile, rc)
-		rc.Close()
-		outFile.Close()
-		if err != nil {
-			return "", err
-		}
-
-		// Check if this is the binary we're looking for
-		if strings.HasSuffix(f.Name, binaryName) || f.Name == binaryName {
-			binaryPath = destPath
-		}
-	}
-
-	if binaryPath == "" {
-		return "", fmt.Errorf("binary %s not found in archive", binaryName)
-	}
-	return binaryPath, nil
+	return extractArchive(archivePath, destDir, binaryName, "zip", defaultArchiveLimits)
 }
 
 func (i *Installer) extractTar(archivePath, destDir, binaryName string, gzipped bool) (string, error) {
-	f, err := os.Open(archivePath)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-
-	var reader io.Reader = f
+	format := "tar"
 	if gzipped {
-		gr, err := gzip.NewReader(f)
-		if err != nil {
-			return "", fmt.Errorf("gzip reader: %w", err)
-		}
-		defer gr.Close()
-		reader = gr
+		format = "tar.gz"
 	}
-
-	tr := tar.NewReader(reader)
-	var binaryPath string
-
-	for {
-		header, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return "", fmt.Errorf("tar read: %w", err)
-		}
-
-		destPath := filepath.Join(destDir, header.Name)
-
-		// Security check: prevent path traversal
-		if !strings.HasPrefix(destPath, filepath.Clean(destDir)+string(os.PathSeparator)) {
-			continue
-		}
-
-		switch header.Typeflag {
-		case tar.TypeDir:
-			os.MkdirAll(destPath, 0755)
-		case tar.TypeReg:
-			if err := os.MkdirAll(filepath.Dir(destPath), 0755); err != nil {
-				return "", err
-			}
-
-			outFile, err := os.Create(destPath)
-			if err != nil {
-				return "", err
-			}
-
-			_, err = io.Copy(outFile, tr)
-			outFile.Close()
-			if err != nil {
-				return "", err
-			}
-
-			// Check if this is the binary we're looking for
-			if strings.HasSuffix(header.Name, binaryName) || header.Name == binaryName {
-				binaryPath = destPath
-			}
-		}
-	}
-
-	if binaryPath == "" {
-		return "", fmt.Errorf("binary %s not found in archive", binaryName)
-	}
-	return binaryPath, nil
+	return extractArchive(archivePath, destDir, binaryName, format, defaultArchiveLimits)
 }
 
 // installNetwork downloads and verifies a neural network file.
