@@ -13,3 +13,5 @@ frontend/package.json.md5
 frontend/public/engine/ngn.wasm
 frontend/public/engine/wasm_exec.js
 frontend/public/engine/chess-rules.js
+
+web/home/dist/

@@ -175,3 +175,12 @@ compares bestmove, score and nodes on 20 late-game FENs at requested depth 10
 against the unmodified engine's native UCI with the same embedded net and 16 MB
 hash. Fixtures are derived from the stored ngn–Berserk game. These are acceptance
 fragments, not playing-strength benchmarks.
+
+## Embedded home frame
+
+`nice -n 10 python3 web/home/build.py --with-engine` also builds a small replay
+home page and a separate, self-contained Analyze page. It works inside an
+opaque-origin `allow-scripts allow-popups` frame, using compressed embedded Wasm
+and a blob compute worker supervised by the page. Game and ply travel in the URL
+fragment. See `web/home/README.md` for budgets, build commands and the bounded
+real-engine sandbox check.

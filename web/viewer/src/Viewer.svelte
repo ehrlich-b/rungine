@@ -5,17 +5,22 @@
   import AnalysisMoves from '../../../frontend/src/components/AnalysisMoves.svelte';
   import EvalBar from '../../../frontend/src/components/EvalBar.svelte';
   import { parseGame } from './pgn';
-  let { source, host }: { source: Writable<{ pgn: string; src: string }>; host: HTMLElement } = $props();
+  import type { EngineLine } from '../../../frontend/src/lib/engineInfo';
+  let { source, host, seek, line }: { source: Writable<{ pgn: string; src: string }>; host: HTMLElement; seek: Writable<{ ply: number }>; line: Writable<(EngineLine & { fen: string }) | null> } = $props();
   let game = $state<ReturnType<typeof parseGame> | null>(null);
   let error = $state('');
   let loading = $state(false);
   let ply = $state(0);
   let playing = $state(false);
   let width = $state(400);
+  let height = $state(400);
+  let compact = $derived(host.hasAttribute('compact'));
   let list = $state<HTMLDivElement>();
   let fen = $derived(game ? (ply ? game.history[ply - 1].after : game.start) : '');
-  let score = $derived(game?.scores[ply]);
-  let hasEval = $derived(game?.scores.some(Boolean));
+  let live = $derived($line?.fen === fen ? $line : null);
+  let score = $derived(live ? { ...live, mateWinner: null } : game?.scores[ply]);
+  let arrows = $derived(live?.pv[0] ? [{ from: live.pv[0].slice(0, 2), to: live.pv[0].slice(2, 4) }] : []);
+  let hasEval = $derived(!!live || game?.scores.some(Boolean));
   let tab = $derived(game ? { ...game.tab, currentId: ply ? String(ply) : 'root' } : null);
   $effect(() => {
     const { pgn, src } = $source;
@@ -33,6 +38,10 @@
     }).then(load).catch(() => { if (!abort.signal.aborted) { error = 'Unable to load this game.'; loading = false; } });
     else load(pgn);
     return () => abort.abort();
+  });
+  $effect(() => {
+    const request = $seek;
+    if (game) untrack(() => go(request.ply));
   });
   $effect(() => {
     if (!playing || !game) return;
@@ -53,7 +62,8 @@
       if (cancelled || !list) return;
       const moves = list.querySelector<HTMLElement>('.moves');
       const current = moves?.querySelector<HTMLElement>('.current');
-      if (!moves || !current) return;
+      if (!moves) return;
+      if (!current) { if (ply === 0) moves.scrollTop = 0; return; }
       const selected = current.getBoundingClientRect();
       const viewport = moves.getBoundingClientRect();
       moves.scrollTop += selected.top - viewport.top - moves.clientTop - (moves.clientHeight - selected.height) / 2;
@@ -67,16 +77,16 @@
   }
 </script>
 
-<div class="viewer" data-fen={fen} data-ply={ply} role="group" aria-label="Chess game viewer">
+<div class="viewer" data-fen={fen} data-ply={ply} data-analysis-fen={live ? fen : undefined} role="group" aria-label="Chess game viewer">
   {#if loading}<p role="status">Loading game…</p>
   {:else if error}<p role="alert">{error}</p>
   {:else if game && tab}
     <header><div><strong>{game.headers.White ?? 'White'}</strong><span class="versus"> vs </span><strong>{game.headers.Black ?? 'Black'}</strong></div><span class="result" aria-label="Result">{game.headers.Result ?? '*'}</span></header>
     <div class="meta">{[game.headers.Event, game.headers.Date?.includes('?') ? '' : game.headers.Date?.replaceAll('.', '·')].filter(Boolean).join(' · ')}</div>
-    <div class="board-area" bind:clientWidth={width}>
+    <div class="board-area" bind:clientWidth={width} bind:clientHeight={height}>
       <div class="board-row">
         {#if hasEval}<div class="evaluation" aria-label="Evaluation" title="White's advantage"><EvalBar cp={score?.cp ?? null} mate={score?.mate ?? null} mateWinner={score?.mateWinner ?? null} /></div>{/if}
-        <Board {fen} lastMove={ply ? tab.nodes[String(ply)].uci : null} size={Math.max(12, Math.min(44, (width - (hasEval ? 32 : 0) - 20) / 8))} />
+        <Board {fen} lastMove={ply ? tab.nodes[String(ply)].uci : null} {arrows} size={Math.max(compact ? 4 : 12, Math.min(compact ? 80 : 44, (width - (hasEval ? 32 : 0) - 20) / 8, compact ? (height - 2) / 8 : 80))} />
       </div>
     </div>
     <nav aria-label="Playback">
@@ -87,7 +97,7 @@
       <button onkeydown={key} aria-label="Last move" disabled={ply === game.history.length} onclick={() => go(game!.history.length)}>⏭</button>
       <span class="count" aria-live="off">{ply} / {game.history.length}</span>
     </nav>
-    <div class="move-list" bind:this={list}><AnalysisMoves {tab} onSelect={(id) => go(id === 'root' ? 0 : Number(id))} /></div>
+    <div class="move-list" bind:this={list}><AnalysisMoves {tab} limit={host.hasAttribute('compact') ? 24 : undefined} onSelect={(id) => go(id === 'root' ? 0 : Number(id))} /></div>
   {:else}<p role="status">No game loaded.</p>{/if}
 </div>
 
@@ -109,6 +119,23 @@
   .play { padding:0 12px; min-width:64px; } .count { margin-left:auto; font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; }
   .move-list { position:relative; border-top:1px solid var(--border); }
   .move-list :global(button) { color:var(--text-primary); font:inherit; cursor:pointer; border-radius:4px; min-height:30px; }
+  :global(:host([compact])) .viewer { display:grid; grid-template-columns:minmax(80px, min(48vw, 640px)) minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto; gap:4px 10px; height:100%; padding:6px; overflow:hidden; }
+  :global(:host([compact])) header { grid-column:1 / -1; font-size:13px; line-height:20px; }
+  :global(:host([compact])) header div { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  :global(:host([compact])) .meta { display:none; }
+  :global(:host([compact])) .board-area { grid-column:1; min-width:0; min-height:0; height:100%; display:grid; align-items:center; }
+  :global(:host([compact])) .board-row { gap:4px; }
+  :global(:host([compact])) .move-list { grid-column:2; grid-row:2; min-height:0; overflow:hidden; border:0; }
+  :global(:host([compact])) .move-list :global(.moves) { box-sizing:border-box; height:100%; max-height:none; min-height:0; padding:2px; }
+  :global(:host([compact])) .move-list :global(button) { min-height:24px; padding:1px 4px; font-size:12px; }
+  :global(:host([compact])) nav { grid-column:1 / -1; grid-row:3; margin:0; }
+  :global(:host([compact])) nav button { min-width:30px; min-height:28px; }
+  :global(:host([compact])) nav .play { min-width:52px; }
+  @media(max-height:350px) {
+    :global(:host([compact])) header { grid-column:2; grid-row:1; font-size:11px; gap:4px; }
+    :global(:host([compact])) .board-area { grid-row:1 / 3; }
+    :global(:host([compact])) .result { padding:1px 4px; font-size:11px; }
+  }
   @media(prefers-color-scheme:dark) { .viewer { --surface-1:#182521; --surface-2:#24372f; --text-primary:#e8eee3; --text-muted:#a4b5aa; --border:#374c41; --border-strong:#577361; --accent:#9bd4ae; } }
   @media(max-width:420px) { .viewer { padding:12px; } header { font-size:14px; } }
   @media(prefers-reduced-motion:reduce) { :global(*) { animation:none!important; transition:none!important; } }
