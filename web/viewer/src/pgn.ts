@@ -20,6 +20,15 @@ export function parseGame(pgn: string) {
     const mateWinner: 'w' | 'b' = position.turn() === 'b' ? 'w' : 'b';
     return { cp: null, mate, mateWinner };
   });
+  const clocks: { w: string | null; b: string | null }[] = [{ w: null, b: null }];
+  const times: (string | null)[] = [null];
+  history.forEach((move, i) => {
+    const comment = comments.get(move.after) ?? '';
+    const clock = comment.match(/\[%clk\s+(\d+:\d{2}:\d{2}(?:\.\d+)?)\]/)?.[1] ?? null;
+    const elapsed = comment.match(/\[%emt\s+(\d+:\d{2}:\d{2}(?:\.\d+)?)\]/)?.[1] ?? null;
+    clocks.push({ ...clocks[i], [move.color]: clock });
+    times.push(elapsed);
+  });
   const tab: AnalysisTab = { id: 'game', title: '', rootFen: start, result: headers.Result ?? '*', currentId: 'root', flipped: false,
     nodes: { root: { id: 'root', parentId: null, uci: '', san: '', fen: start, children: [] } }, mainline: {} };
   history.forEach((move, i) => {
@@ -27,5 +36,5 @@ export function parseGame(pgn: string) {
     tab.nodes[id] = { id, parentId, uci: move.from + move.to + (move.promotion ?? ''), san: move.san, fen: move.after, children: [] };
     tab.nodes[parentId].children.push(id); tab.mainline[parentId] = id;
   });
-  return { headers, history, start, scores, tab };
+  return { headers, history, start, scores, clocks, times, tab };
 }

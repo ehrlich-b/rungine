@@ -29,7 +29,11 @@ First, Previous, Play/Pause, Next and Last replay the main line. Click a move
 to jump to it. Focus a playback control and use Left/Right or Home/End. The result
 stays visible while browsing. An evaluation bar appears only when the PGN
 has `[%eval]` comments, using White's point of view, including mate scores.
-Missing evaluations remain unlabeled. PGN variations are parsed but only the
+The evaluation graph uses the same White point of view, clamps scores at
+±10 pawns and marks mate scores as M; click it to seek. White and Black clocks
+show their most recent annotated move, and Move time shows the current ply's
+`[%emt]`. A missing clock on a side's move clears that side's value until a
+new annotation appears. Missing evaluations remain unlabeled. PGN variations are parsed but only the
 main line is displayed. A PGN `FEN` tag can supply a nonstandard start.
 
 Listen for `rungine-position` events; `event.detail` contains `{ ply, fen }`.
