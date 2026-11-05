@@ -72,5 +72,8 @@ with tempfile.TemporaryDirectory(dir=ROOT.parent) as tmp:
         entries.append({'id': tags(pgn).get('GameId', f'fixture-{i}'), 'pgn': pgn, 'positions': annotations(pgn, oracle['positions'])})
     data = Path(tmp) / 'expected.json'
     data.write_text(json.dumps(entries))
-    env = dict(os.environ, PLAYWRIGHT_BROWSERS_PATH='/work/cache/ms-playwright', XDG_CONFIG_HOME=tmp, XDG_CACHE_HOME=tmp)
-    subprocess.run(['node', 'web/viewer/tests/annotations.mjs', str(data), str(OUT)], check=True, env=env)
+    # Chromium's Unix socket exceeds the path limit with long inherited TMPDIRs.
+    with tempfile.TemporaryDirectory(prefix='rungine-', dir='/work/cache') as browser_tmp:
+        env = dict(os.environ, PLAYWRIGHT_BROWSERS_PATH='/work/cache/ms-playwright',
+                   XDG_CONFIG_HOME=browser_tmp, XDG_CACHE_HOME=browser_tmp, TMPDIR=browser_tmp)
+        subprocess.run(['node', 'web/viewer/tests/annotations.mjs', str(data), str(OUT)], check=True, env=env)
