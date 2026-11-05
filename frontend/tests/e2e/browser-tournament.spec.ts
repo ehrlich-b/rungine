@@ -21,6 +21,8 @@ async function scripted(page: import('@playwright/test').Page, mode = 'mate') {
         if (command.startsWith('position fen ')) this.fen = command.slice(13);
         let result = command === 'uci' ? 'uciok' : command === 'isready' ? 'readyok' : '';
         if (command.startsWith('go ')) {
+          // Stop at the first search so upload tests can inspect the book alone.
+          if (mode === 'book-stop') { setTimeout(() => this.dispatchEvent(new MessageEvent('message', { data: 'bestmove 0000' })), 2); return; }
           if (mode === 'hang' && !this.fen.includes(' moves ')) return;
           if (mode === 'crash' && !this.fen.includes(' moves ')) { setTimeout(() => this.dispatchEvent(new Event('error')), 0); return; }
           if (mode === 'message-failure' && !this.fen.includes(' moves ')) result = 'info string Engine failed to load';
@@ -193,6 +195,51 @@ test('fragments: quoted and backslash names replay in the shipping viewer with s
   expect(parsed[2].fen).toBe(setupGame.fen()); expect(parsed[2].headers.SetUp).toBe('1');
   await expect(viewer.getByLabel('Evaluation',{exact:true})).toBeVisible();
   save('quoted-export.json',{names,parsed,viewerReplayed:inputs.length});
+});
+
+test('regression: whitespace in uploaded PGN tags preserves one paired opening', async ({ page }) => {
+  await scripted(page, 'book-stop'); await page.goto('/#/tournaments');
+  const pgn = readFileSync(data('whitespace-opening.pgn'), 'utf8');
+  await page.getByLabel('Openings (EPD or PGN)', { exact: true }).setInputFiles(data('whitespace-opening.pgn'));
+  await expect(page.getByText('whitespace-opening.pgn · 1 openings · paired colors', { exact: true })).toBeVisible();
+  const parsed = await page.evaluate(async pgn => {
+    const { Chess } = await import('/node_modules/chess.js/dist/esm/chess.js');
+    const { parseOpenings, loadGamePgn } = await import('/src/lib/browserTournament.ts');
+    const chess = new Chess(); loadGamePgn(chess, pgn);
+    const setup = '[\nEvent\t"Second opening"\n]\n[ SetUp\n"1" ]\n[ FEN\t"rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"\n]\n[Result "*"]\n\n1... e5 *';
+    return { single: parseOpenings(pgn, 'pgn'), multiple: parseOpenings(pgn + '\n\n' + setup, 'pgn'), headers: chess.getHeaders(), fen: chess.fen() };
+  }, pgn);
+  const bookMoves = ['e2e4', 'e7e5', 'g1f3', 'b8c6'];
+  expect(parsed.single.map(o => o.moves)).toEqual([bookMoves]);
+  expect(parsed.multiple.map(o => o.moves)).toEqual([bookMoves, ['e7e5']]);
+  expect(parsed.multiple[1].fen).toContain(' b KQkq ');
+  expect(parsed.headers).toMatchObject({ Event: 'Single legal opening', White: 'Book White', Black: 'Book Black' });
+  await page.getByLabel('Format', { exact: true }).selectOption('match');
+  await page.getByLabel('Parallel games', { exact: true }).fill('2');
+  await page.getByRole('button', { name: 'Start tournament', exact: true }).click();
+  await expect(page.getByText('2 games completed', { exact: true })).toBeVisible();
+  const positions = await page.evaluate(() => (window as any).workerStats.commands.filter((c: string) => c.startsWith('position ')));
+  expect(positions).toHaveLength(2);
+  for (const position of positions) expect(position).toContain(' moves ' + bookMoves.join(' '));
+  for (let i = 0; i < 2; i++) {
+    await page.locator('.game button:first-child').nth(i).click();
+    await expect(page.getByText('Move 0 / 4', { exact: true })).toBeVisible();
+    for (let ply = 0; ply < 4; ply++) await page.getByRole('button', { name: 'Next', exact: true }).click();
+    await expect(page.getByText('Move 4 / 4', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Next', exact: true })).toBeDisabled();
+  }
+  await page.addScriptTag({ content: readFileSync(path.resolve('../web/viewer/rungine-viewer.js'), 'utf8') });
+  await page.evaluate(pgn => {
+    const viewer = document.createElement('rungine-viewer'); (viewer as any).pgn = pgn;
+    document.querySelector('main')!.appendChild(viewer);
+  }, pgn);
+  const viewer = page.locator('rungine-viewer');
+  await expect(viewer.locator('header strong').first()).toHaveText('Book White');
+  await expect(viewer.locator('header strong').nth(1)).toHaveText('Book Black');
+  await expect(viewer.locator('.meta')).toContainText('Single legal opening');
+  await viewer.getByRole('button', { name: 'Last move', exact: true }).click();
+  await expect(viewer.locator('.viewer')).toHaveAttribute('data-fen', parsed.fen);
+  save('tag-whitespace.json', { ...parsed, positions, pairedGamesReplayed: 2, shippingViewerReplayed: true });
 });
 
 test('regression: PGN comments cannot split games or replace viewer headers', async ({ page }) => {

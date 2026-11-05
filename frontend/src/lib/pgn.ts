@@ -5,7 +5,7 @@ type Tag = { start: number; end: number; key: string; value: string; afterMoves:
 // Scan tag pairs while respecting both PGN comment forms and quoted values.
 // A tag after movetext begins the next game; comments never create boundaries.
 function* tags(pgn: string): Generator<Tag> {
-  const tag = /\[(\w+)[ \t]+"((?:\\.|[^"\\\r\n])*)"[ \t]*\]/y;
+  const tag = /\[\s*(\w+)\s*"((?:\\.|[^"\\\r\n])*)"\s*\]/y;
   let afterMoves = false;
   for (let i = 0; i < pgn.length;) {
     if (pgn[i] === '{') {
