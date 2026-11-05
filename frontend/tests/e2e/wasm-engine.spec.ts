@@ -97,7 +97,41 @@ test('stop during loading cancels the pending search', async ({ page }) => {
   const lines = await page.evaluate(() => new Promise<string[]>(resolve => {
     const worker = new Worker('/engine/ngn-worker.js'), lines: string[] = [];
     worker.onmessage = ({ data }) => { lines.push(data); if (data.startsWith('bestmove ')) { worker.postMessage('quit'); resolve(lines); } };
+    worker.postMessage('position fen 4k3/8/8/8/8/8/4q3/3RK3 w - - 0 1');
     worker.postMessage('go infinite'); worker.postMessage('stop');
   }));
-  expect(lines).toContain('bestmove 0000');
+  expect(lines).toContain('bestmove e1e2');
+});
+
+test('immediate stop after a completed search keeps a legal current-position move', async ({ page }) => {
+  await page.goto('/#/analyze');
+  const results = await page.evaluate(async () => {
+    const worker = new Worker('/engine/ngn-worker.js');
+    const run = (commands: string[], until = 'bestmove ') => new Promise<{ lines: string[], elapsed: number }>((resolve, reject) => {
+      const lines: string[] = [], at = performance.now();
+      const timer = setTimeout(() => reject(new Error(lines.join('\n'))), 20000);
+      worker.onmessage = ({ data }) => {
+        lines.push(data);
+        if (data.startsWith(until)) { clearTimeout(timer); resolve({ lines, elapsed: performance.now() - at }); }
+      };
+      for (const command of commands) worker.postMessage(command);
+    });
+    try {
+      await run(['uci', 'isready'], 'readyok');
+      await run(['position startpos', 'go depth 2']);
+      const results = [];
+      for (let i = 0; i < 3; i++) {
+        const position = 'position fen 4k3/8/8/8/8/8/4q3/3RK3 w - - 0 1';
+        results.push(await run([position, 'go infinite', 'stop']));
+        results.push(await run(['go depth 2']));
+        results.push(await run(['go infinite', 'stop']));
+      }
+      return results;
+    } finally { worker.terminate(); }
+  });
+  for (let i = 0; i < results.length; i++) {
+    expect(results[i].lines.at(-1)).toBe('bestmove e1e2');
+    if (i % 3 !== 1) expect(results[i].elapsed).toBeLessThan(100);
+  }
+  await test.info().attach('immediate-stop', { body: JSON.stringify(results), contentType: 'application/json' });
 });

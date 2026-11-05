@@ -66,7 +66,7 @@ engine.postMessage('go depth 4');           // info ... score cp|mate ... pv ...
 engine.postMessage('go movetime 1000');
 engine.postMessage('go wtime 1000 btime 1000 winc 10 binc 10 movestogo 30');
 engine.postMessage('go nodes 10000 depth 10');
-engine.postMessage('stop');                // immediate bestmove from the latest completed PV
+engine.postMessage('stop');                // latest completed PV, or a legal current-position fallback
 engine.postMessage('quit');
 ```
 
@@ -106,8 +106,12 @@ with distinct moves, searched continuations and `multipv 1`, `2`, etc.; interrup
 complete result. This costs more than single-PV search, especially at large widths.
 
 The supervisor returns `bestmove` from the latest completed rank-one PV on stop
-and terminates the synchronous child immediately; stopping during initialization
-returns `0000`. The next go initializes a new child. The callback-yield experiment
+and terminates the synchronous child immediately. Until the first PV completes,
+it keeps a legal move for the current position, including during initialization
+and after a previous completed search. The build bundles the existing chess.js
+rules as `chess-rules.js` for the supervisor; FEN and UCI move lists are applied
+before accepting a position. Only positions without legal moves return `0000`.
+The next go initializes a new child. The callback-yield experiment
 (`ngn-worker.js?cooperative`) sleeps 1 ms after each completed iteration, allowing
 `ngnStop` to request cancellation while keeping the engine. A 70 ms supervisor
 fallback bounds slow iterations. Eight paired 30,000-node trials, following two warmups per worker, measured a
@@ -140,6 +144,7 @@ checkout (default `../evidence`; override with `UCI_EVIDENCE`):
 
 ```sh
 PLAYWRIGHT_BROWSERS_PATH=/work/cache/ms-playwright node scripts/test-browser-uci.mjs protocol
+PLAYWRIGHT_BROWSERS_PATH=/work/cache/ms-playwright node scripts/test-browser-uci.mjs early-stop
 PLAYWRIGHT_BROWSERS_PATH=/work/cache/ms-playwright node scripts/test-browser-uci.mjs hash
 PLAYWRIGHT_BROWSERS_PATH=/work/cache/ms-playwright node scripts/test-browser-uci.mjs stop
 PLAYWRIGHT_BROWSERS_PATH=/work/cache/ms-playwright node scripts/test-browser-uci.mjs parity
@@ -147,7 +152,12 @@ PLAYWRIGHT_BROWSERS_PATH=/work/cache/ms-playwright node scripts/test-browser-uci
 ```
 
 `protocol.json` records the options, three ranked lines and 30 consecutive moves
-with decrementing 1,000 ms clocks and 10 ms increments. `hash-reuse.json` pairs
+with decrementing 1,000 ms clocks and 10 ms increments. `early-stop.json` checks
+legal immediate-stop moves and restarts on cold, initialized and previously
+searched workers, including UCI move lists, promotions, mate and stalemate.
+Initialized-worker stops must finish within 100 ms; cold-worker timings also
+include loading the supervisor script and its rules bundle.
+`hash-reuse.json` pairs
 40 replay positions at go movetime 200, with zero Move Overhead, against a newly
 initialized engine each move. Orders alternate to limit timing bias. `parity.json`
 compares bestmove, score and nodes on 20 late-game FENs at requested depth 10

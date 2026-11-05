@@ -12,3 +12,4 @@ frontend/package.json.md5
 .local-v0/
 frontend/public/engine/ngn.wasm
 frontend/public/engine/wasm_exec.js
+frontend/public/engine/chess-rules.js

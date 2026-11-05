@@ -23,8 +23,20 @@ if (url.searchParams.has('compute')) {
     } catch (error) { postMessage({ error: String(error) }); }
   };
 } else {
+  importScripts('chess-rules.js');
   let child, ready = false, searching = false, best = '0000', pending = [], stopTimer;
   let position = 'position startpos';
+  function legalFallback(command) {
+    const words = command.trim().split(/\s+/);
+    const game = words[1] === 'startpos' ? new ChessRules.Chess() : new ChessRules.Chess(words.slice(2, 8).join(' '));
+    const at = words.indexOf('moves');
+    if (at >= 0) for (const move of words.slice(at + 1)) {
+      game.move({ from: move.slice(0, 2), to: move.slice(2, 4), promotion: move[4] });
+    }
+    const move = game.moves({ verbose: true })[0];
+    return move ? move.from + move.to + (move.promotion || '') : '0000';
+  }
+  let fallback = legalFallback(position);
   const options = new Map();
   // Experimental mode measures the callback-yield tradeoff. Production uses
   // bounded termination; see the documented throughput decision.
@@ -72,9 +84,17 @@ if (url.searchParams.has('compute')) {
     if (typeof data !== 'string') return;
     const words = data.trim().split(/\s+/);
     switch (words[0]) {
-      case 'position': stop(false); position = data; break;
+      case 'position':
+        stop(false);
+        try {
+          const next = legalFallback(data);
+          position = data; fallback = next;
+        } catch (error) { postMessage(`info string Invalid position: ${error}`); }
+        break;
       case 'go':
-        stop(false); best = '0000'; searching = true;
+        // Never reuse a PV from another position or return a null move merely
+        // because the child has not completed its first iteration yet.
+        stop(false); best = fallback; searching = true;
         send(position); send(data); break;
       case 'stop':
         if (cooperative && ready && searching) {
@@ -95,7 +115,8 @@ if (url.searchParams.has('compute')) {
         // Initialize before storing: startup replays prior options exactly once.
         send(data); options.set(key, data); break;
       }
-      case 'ucinewgame': stop(false); position = 'position startpos'; send(data); break;
+      case 'ucinewgame':
+        stop(false); position = 'position startpos'; fallback = legalFallback(position); send(data); break;
       case 'quit': stop(false); child?.terminate(); close(); break;
       default: send(data);
     }

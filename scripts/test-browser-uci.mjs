@@ -22,12 +22,12 @@ try {
  const page=await browser.newPage(); await page.goto('http://127.0.0.1:5193');
  await page.evaluate(()=>{
   const clients=new Map(); window.uciClients=clients;
-  window.newUCI=async(id,cooperative=false)=>{
+  window.newUCI=async(id,cooperative=false,initialize=true)=>{
    const worker=new Worker('/engine/ngn-worker.js'+(cooperative?'?cooperative':''));
    const client={worker,lines:[],pending:null};clients.set(id,client);
    worker.onmessage=({data})=>{client.lines.push(data);if(client.pending?.predicate(data)) {const p=client.pending;client.pending=null;clearTimeout(p.timer);p.resolve({lines:client.lines.slice(p.offset),elapsed:performance.now()-p.at});}};
    worker.onerror=e=>client.pending?.reject(new Error(e.message));
-   return window.runUCI(id,['uci','isready'],'readyok');
+   if(initialize)return window.runUCI(id,['uci','isready'],'readyok');
   };
   window.runUCI=(id,commands,until='bestmove ')=>(new Promise((resolve,reject)=>{
    const c=clients.get(id); const offset=c.lines.length,at=performance.now();
@@ -88,6 +88,39 @@ try {
   const movesToGo=summary(await run('main',['position startpos','go wtime 1000 btime 1000 winc 10 binc 10 movestogo 10 depth 4 nodes 10000']));
   assert(movesToGo.elapsed<1000);
   save('protocol.json',{handshake:handshake.lines,multi:multi.lines,exhausted,zeroClocks,book,nodes,clocks,movesToGo});
+ } else if(mode==='early-stop') {
+  const cases=[
+   {position:'position fen 4k3/8/8/8/8/8/4q3/3RK3 w - - 0 1',expected:'e1e2'},
+   {position:'position startpos moves e2e4 e7e5 g1f3'},
+   {position:'position fen 4k3/8/8/8/8/8/4q3/3RK3 w - - 0 1 moves e1e2'},
+   {position:'position fen 7k/P7/8/8/8/8/8/7K w - - 0 1'},
+   {position:'position fen 7k/6Q1/5K2/8/8/8/8/8 b - - 0 1',expected:'0000'},
+   {position:'position fen 7k/5K2/6Q1/8/8/8/8/8 b - - 0 1',expected:'0000'},
+  ];
+  const samples=[];
+  for(const state of ['cold','warm','completed'])for(const item of cases) {
+   await page.evaluate(()=>window.newUCI('early',false,false));
+   if(state!=='cold')await run('early',['uci','isready'],'readyok');
+   if(state==='completed')await run('early',['position startpos','go depth 2']);
+   const result=await run('early',[item.position,'go infinite','stop']);
+   const value=summary(result);
+   // A cold sample includes loading the supervisor itself, before it can
+   // receive stop. Initialized workers must meet the UCI cancellation bound.
+   if(state!=='cold')assert(value.elapsed<100,JSON.stringify(value));
+   const words=item.position.split(' '),at=words.indexOf('moves');
+   const c=words[1]==='startpos'?new Chess():new Chess(words.slice(2,8).join(' '));
+   if(at>=0)for(const m of words.slice(at+1))c.move({from:m.slice(0,2),to:m.slice(2,4),promotion:m[4]});
+   const legal=c.moves({verbose:true}).map(m=>m.from+m.to+(m.promotion||''));
+   if(legal.length)assert(legal.includes(value.bestmove),JSON.stringify({item,value,legal}));
+   else assert.equal(value.bestmove,'0000');
+   if(item.expected)assert.equal(value.bestmove,item.expected);
+   const restart=summary(await run('early',[item.position,'go depth 2']));
+   if(legal.length)assert(legal.includes(restart.bestmove));else assert.equal(restart.bestmove,'0000');
+   const same=summary(await run('early',['go infinite','stop']));
+   assert(same.elapsed<100);if(legal.length)assert(legal.includes(same.bestmove));else assert.equal(same.bestmove,'0000');
+   samples.push({state,...item,...value,restart,same});await close('early');
+  }
+  save('early-stop.json',{samples});
  } else if(mode==='hash') {
   await init('kept');await run('kept',['setoption name Move Overhead value 0','isready'],'readyok');const pairs=[];
   // Same 40 positions, paired in alternating order; each fresh worker loads its
@@ -147,7 +180,7 @@ try {
    }
   console.log('Parity matched bestmove, score and nodes on',pairs.length,'FENs at depth 10');
   } finally {native.stdin.write('quit\n');native.stdin.end();native.kill();reader.close();}
- } else throw new Error('mode must be protocol, hash, stop or parity');
+ } else throw new Error('mode must be protocol, early-stop, hash, stop or parity');
 } finally {
  await browser?.close();server.kill();
  writeFileSync(resolve(out,`server-${mode}.log`),serverLog);
