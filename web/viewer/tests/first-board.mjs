@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { extname, resolve, sep } from 'node:path';
 
@@ -32,7 +32,12 @@ const report = {
   cache: resolve(cache), browsers: {},
 };
 let failed = false;
+let browserTmp;
+const previousTmpdir = process.env.TMPDIR;
 try {
+  // Chromium's Unix socket must fit even when the caller has a long TMPDIR.
+  browserTmp = await mkdtemp('/work/cache/rungine-first-board-');
+  process.env.TMPDIR = browserTmp;
   for (const name of ['chromium', 'firefox', 'webkit']) {
     const executable = engines[name].executablePath();
     const result = report.browsers[name] = { executable, samplesMs: [] };
@@ -78,7 +83,10 @@ try {
     } finally { if (browser) await browser.close(); }
   }
 } finally {
+  if (previousTmpdir === undefined) delete process.env.TMPDIR;
+  else process.env.TMPDIR = previousTmpdir;
   await new Promise(done => server.close(done));
+  if (browserTmp) await rm(browserTmp, { recursive: true, force: true });
   await mkdir(resolve(output, '..'), { recursive: true });
   await writeFile(output, JSON.stringify(report, null, 2) + '\n');
   console.log(JSON.stringify(report, null, 2));
