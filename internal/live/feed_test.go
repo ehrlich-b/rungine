@@ -154,3 +154,109 @@ func TestRetentionAndFailures(t *testing.T) {
 		t.Fatal("write error lost")
 	}
 }
+
+func TestResumeRetainsPublishedGames(t *testing.T) {
+	dir := t.TempDir()
+	cfg := tournament.SchedulerConfig{MaxPlies: 32, Concurrency: 1}
+	feed, err := New(dir, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := feed.publish(Game{ID: 1, State: "finished", Result: "1-0", Moves: []tournament.MoveRecord{}}, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(dir, cfg); err == nil {
+		t.Fatal("new tournament reused a live directory")
+	}
+	resumed, err := Resume(dir, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := resumed.publish(Game{ID: 2, State: "finished", Result: "0-1", Moves: []tournament.MoveRecord{}}, true); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "index.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var index Index
+	if err := json.Unmarshal(data, &index); err != nil {
+		t.Fatal(err)
+	}
+	if len(index.Games) != 2 || index.Games[0].ID != 1 || index.Games[1].ID != 2 {
+		t.Fatalf("lost retained games: %+v", index.Games)
+	}
+}
+
+func TestResumeWith64CompletedAndOneRunning(t *testing.T) {
+	f, err := New(t.TempDir(), tournament.SchedulerConfig{MaxPlies: 2, Concurrency: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id := 1; id <= RetainedGames; id++ {
+		if err := f.publish(Game{ID: id, State: "finished", Result: "1-0"}, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.publish(Game{ID: 65, State: "running", Result: "*"}, false); err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := Resume(f.dir, f.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resumed.games) != 65 || resumed.games[65].State != "running" {
+		t.Fatalf("lost active game: %+v", resumed.games)
+	}
+}
+
+func TestResumeRepairsCheckpointAfterTransientWriteFailure(t *testing.T) {
+	f := testFeed(t, 8)
+	p := pairing(1)
+	p.StartMoves = []string{"e2e4", "e7e5"}
+	if err := f.publish(Game{ID: 1, State: "running", Result: "*", Moves: []tournament.MoveRecord{}}, false); err != nil {
+		t.Fatal(err)
+	}
+	cp := 35
+	moves := []tournament.MoveRecord{
+		{Ply: 1, Side: chess.White, UCI: "g1f3", SAN: "Nf3", ClockAfter: 4 * time.Second, Info: uci.AnalysisInfo{Score: uci.Score{Centipawns: &cp}}},
+		{Ply: 2, Side: chess.Black, UCI: "b8c6", SAN: "Nc6", ClockAfter: 3 * time.Second},
+	}
+	outcome := tournament.GameOutcome{Pairing: p, Result: &tournament.Result{Outcome: chess.Drawn, Moves: moves, WhiteClock: 4 * time.Second, BlackClock: 3 * time.Second}}
+	outcome.PGN = tournament.RenderPGN(tournament.Config{WhiteName: p.White.Name, BlackName: p.Black.Name, StartMoves: p.StartMoves}, outcome.Result)
+	// The checkpoint contains the final PGN even when the feed destination is
+	// temporarily unavailable. No existing snapshot is removed or replaced.
+	dir := f.dir
+	f.dir = filepath.Join(dir, "unavailable")
+	f.Start(p)
+	for _, move := range moves {
+		f.Move(p, move, "")
+	}
+	f.Complete(outcome)
+	f.dir = dir
+	if f.Err() == nil {
+		t.Fatal("expected transient snapshot write failure")
+	}
+	if g := readGame(t, f); g.State != "running" || len(g.Moves) != 0 {
+		t.Fatalf("failure did not preserve stale snapshot: %+v", g)
+	}
+	// Existing checkpoints retain scalar results plus PGN, without move records.
+	outcome.Result = &tournament.Result{Outcome: chess.Drawn}
+	for attempt := 0; attempt < 2; attempt++ {
+		resumed, err := Resume(dir, f.cfg, outcome)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := readGame(t, resumed)
+		if g.State != "finished" || g.Result != "1/2-1/2" || g.PGN != outcome.PGN || len(g.Moves) != 2 || g.FEN == "" || g.WhiteClock != 4000 || g.BlackClock != 3000 {
+			t.Fatalf("checkpoint was not reconciled on attempt %d: %+v", attempt, g)
+		}
+		if g.Moves[0].UCI != "g1f3" || g.Moves[0].Info.Score.Centipawns == nil || *g.Moves[0].Info.Score.Centipawns != 35 || g.Moves[1].UCI != "b8c6" {
+			t.Fatalf("lost recorded moves or evaluation: %+v", g.Moves)
+		}
+		summary := resumed.games[1]
+		if summary.State != g.State || summary.Result != g.Result || summary.Plies != 2 || summary.LastMove == nil || summary.LastMove.UCI != "b8c6" {
+			t.Fatalf("stale index after repair: %+v", summary)
+		}
+	}
+}

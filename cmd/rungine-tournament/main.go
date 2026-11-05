@@ -176,7 +176,11 @@ func run() error {
 
 	var feed *live.Feed
 	if *liveDir != "" {
-		feed, err = live.New(*liveDir, cfg)
+		if *resume {
+			feed, err = recovery.resumeFeed(*liveDir, cfg)
+		} else {
+			feed, err = live.New(*liveDir, cfg)
+		}
 		if err != nil {
 			return fmt.Errorf("live feed: %w", err)
 		}

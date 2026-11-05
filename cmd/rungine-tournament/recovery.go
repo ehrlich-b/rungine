@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"rungine/internal/chess"
+	"rungine/internal/live"
 	"rungine/internal/tournament"
 )
 
@@ -274,4 +275,13 @@ func (r *recovery) run(ctx context.Context, sch *tournament.Scheduler, pairings 
 		}
 	}
 	return result
+}
+
+// Reconcile committed results before the scheduler skips their games.
+func (r *recovery) resumeFeed(dir string, cfg tournament.SchedulerConfig) (*live.Feed, error) {
+	completed := make([]tournament.GameOutcome, 0, len(r.state.Completed))
+	for _, game := range r.state.Completed {
+		completed = append(completed, tournament.GameOutcome{Pairing: game.Pairing, Result: &tournament.Result{Outcome: game.Outcome}, PGN: game.PGN})
+	}
+	return live.Resume(dir, cfg, completed...)
 }

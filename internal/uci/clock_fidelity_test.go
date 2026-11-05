@@ -117,3 +117,37 @@ func TestGoDispatchTimestamp(t *testing.T) {
 		t.Fatal("go was not dispatched")
 	}
 }
+
+// The logger runs after stdout is read and can block longer than a move clock.
+type delayedReceiptHandler struct {
+	slog.Handler
+	enteredAt time.Time
+}
+
+func (h *delayedReceiptHandler) Handle(ctx context.Context, record slog.Record) error {
+	h.enteredAt = time.Now()
+	time.Sleep(80 * time.Millisecond)
+	return h.Handler.Handle(ctx, record)
+}
+
+func TestBestMoveReceiptPrecedesLoggingDelay(t *testing.T) {
+	e := NewEngine("instant", "unused")
+	e.ctx = context.Background()
+	e.stdout = io.NopCloser(strings.NewReader("bestmove e2e4\n"))
+	e.outputCh = make(chan ParsedLine, 1)
+	e.infoCh = make(chan AnalysisInfo, 1)
+	e.bestMoveCh = make(chan BestMove, 1)
+	handler := &delayedReceiptHandler{Handler: slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug})}
+	e.logger = slog.New(handler)
+	e.state = EngineStateThinking
+	before := time.Now()
+	e.readLoop()
+	bm := <-e.bestMoveCh
+	if bm.Move != "e2e4" || bm.ReceivedAt.IsZero() || bm.ReceivedAt.Before(before) || bm.ReceivedAt.After(handler.enteredAt) {
+		t.Fatalf("receipt %s must precede logging at %s (move %q)", bm.ReceivedAt, handler.enteredAt, bm.Move)
+	}
+	if delay := time.Since(bm.ReceivedAt); delay < 80*time.Millisecond {
+		t.Fatalf("logging delay was not injected: %s", delay)
+	}
+	t.Logf("receipt preceded the injected 80ms logging delay by %s", handler.enteredAt.Sub(bm.ReceivedAt))
+}

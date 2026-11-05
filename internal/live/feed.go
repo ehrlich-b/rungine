@@ -89,6 +89,22 @@ type Feed struct {
 }
 
 func New(dir string, cfg tournament.SchedulerConfig) (*Feed, error) {
+	return open(dir, cfg, false)
+}
+
+// Resume restores the retained snapshots of a checkpointed tournament.
+func Resume(dir string, cfg tournament.SchedulerConfig, completed ...tournament.GameOutcome) (*Feed, error) {
+	f, err := open(dir, cfg, true)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.reconcile(completed); err != nil {
+		return nil, err
+	}
+	return f, nil
+}
+
+func open(dir string, cfg tournament.SchedulerConfig, resume bool) (*Feed, error) {
 	if cfg.MaxPlies < 1 || cfg.MaxPlies > MaxPlies {
 		return nil, fmt.Errorf("live feed requires --max-plies between 1 and %d", MaxPlies)
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"rungine/internal/chess"
+	"rungine/internal/live"
 	"rungine/internal/tournament"
 )
 
@@ -185,5 +187,80 @@ func TestRecoveryFlagsInSeparateFile(t *testing.T) {
 		if strings.Contains(string(source), `flag.String("`+name+`"`) || strings.Contains(string(source), `flag.Bool("`+name+`"`) {
 			t.Fatalf("recovery flag %s is in main.go", name)
 		}
+	}
+}
+
+func TestRecoveryRepairsFeedBeforeSkippingCompletedGame(t *testing.T) {
+	dir := t.TempDir()
+	statePath, feedDir := filepath.Join(dir, "state.json"), filepath.Join(dir, "live")
+	cfg := tournament.SchedulerConfig{MaxPlies: 2, Concurrency: 1}
+	feed, err := live.New(feedDir, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := tournament.Pairing{GameNumber: 1, White: tournament.EngineSpec{Name: "A"}, Black: tournament.EngineSpec{Name: "B"}}
+	// Retain the last pre-completion snapshot, as after a crash between the
+	// checkpoint rename and the final snapshot write.
+	for name, value := range map[string]any{
+		"game-1.json": live.Game{ID: 1, State: "running", Result: "*", Moves: []tournament.MoveRecord{}},
+		"index.json":  live.Index{Version: 1, Retained: live.RetainedGames, Games: []live.Summary{{ID: 1, State: "running", Result: "*"}}},
+	} {
+		data, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(feedDir, name), data, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, err := newRecovery(statePath, false, []string{"--games=1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.OnGameComplete = feed.Complete
+	r.hook(&cfg, func() {})
+	o := tournament.GameOutcome{Pairing: p, Result: &tournament.Result{Outcome: chess.Drawn, Moves: []tournament.MoveRecord{{Ply: 1, Side: chess.White, SAN: "e4"}, {Ply: 2, Side: chess.Black, SAN: "e5"}}}}
+	o.PGN = tournament.RenderPGN(tournament.Config{WhiteName: "A", BlackName: "B"}, o.Result)
+	cfg.OnGameComplete(o)
+	restored, err := newRecovery(statePath, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := restored.resumeFeed(feedDir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(feedDir, "game-1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var game live.Game
+	if err := json.Unmarshal(data, &game); err != nil {
+		t.Fatal(err)
+	}
+	if game.State != "finished" || game.Result != "1/2-1/2" || len(game.Moves) != 2 || game.PGN != o.PGN {
+		t.Fatalf("stale snapshot: %+v", game)
+	}
+	data, err = os.ReadFile(filepath.Join(feedDir, "index.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var index live.Index
+	if err := json.Unmarshal(data, &index); err != nil {
+		t.Fatal(err)
+	}
+	if len(index.Games) != 1 || index.Games[0].Plies != 2 || index.Games[0].Result != game.Result || index.Games[0].State != game.State {
+		t.Fatalf("stale summary: %+v", index)
+	}
+	cfg.Factory = func(context.Context, tournament.EngineSpec) (*tournament.RunningEngine, error) {
+		t.Fatal("restarted completed game")
+		return nil, context.Canceled
+	}
+	sch, err := tournament.NewScheduler(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := restored.run(context.Background(), sch, []tournament.Pairing{p})
+	if len(got) != 1 || got[0].PGN != o.PGN {
+		t.Fatalf("lost checkpointed result: %+v", got)
 	}
 }

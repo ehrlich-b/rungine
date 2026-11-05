@@ -81,6 +81,7 @@
   });
   let clock = $derived(game?.clocks[ply]);
   let elapsed = $derived(game?.times[ply]);
+  let consumedSeek: { ply: number } | undefined;
   let tab = $derived(game ? { ...game.tab, currentId: ply ? String(ply) : 'root' } : null);
   function measureWidth(node: HTMLElement) {
     let frame = 0;
@@ -114,8 +115,12 @@
   });
   $effect(() => {
     const request = $seekRequest;
-    if (game) untrack(() => go(request.ply));
+    if (game && request !== consumedSeek) untrack(() => {
+      go(request.ply);
+      consumedSeek = request;
+    });
   });
+  $effect(() => {
     void ply; void fen; void playing; void $source;
     untrack(changed);
   });
