@@ -129,3 +129,17 @@ run `python3 scripts/check_sprt.py --engine /path/to/ngn --output /path/to/resul
 from the repository root. It writes the producing commands, PGN, progress stream,
 Go results, and `sprt-check.json` under the output directory. A zero-variance
 self-match still verifies W/D/L and pair counts; it does not estimate strength.
+
+For retained verification, place those outputs (except the generated executable)
+under `evidence/` in a separate Git packet. Include a `manifest.json` with the
+full `candidate_sha` and `engine.sha256`, and a `SHA256SUMS` inventory covering
+every packet file except the inventory itself. Keep the matching engine with
+the packet inputs. From a fresh extraction of the candidate, run:
+
+```sh
+python3 scripts/replay_sprt.py --packet /path/to/extracted-packet \
+  --candidate-revision FULL_SHA --engine /path/to/ngn --output /path/to/replay
+```
+
+This verifies every retained file, repeats the independent comparison and PGN
+tally, then regenerates Go vectors and runs a fresh bounded 40-game match.
