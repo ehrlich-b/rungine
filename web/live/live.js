@@ -9,7 +9,7 @@ const status = document.querySelector('#status');
 const list = document.querySelector('#games');
 const more = document.querySelector('#more');
 let games = [], selected, expanded = false, lastPGN = '', current, loading = false;
-let generation = 0, displayedPly = 0, playingSnapshot = false;
+let generation = 0, displayedPly = 0, playingSnapshot = false, openAtEnd = false;
 function rows() {
   document.querySelector('#count').textContent = String(games.length);
   const visible = games.slice(0, expanded ? games.length : LIMIT);
@@ -53,7 +53,7 @@ async function loadGame() {
   viewer.hidden = false;
   if (game.pgn !== lastPGN) {
     // Opening a completed game should show its final position promptly.
-    if (!lastPGN && game.state !== 'running') displayedPly = Math.max(0, game.moves.length - 1);
+    openAtEnd = !lastPGN && game.state !== 'running';
     lastPGN = game.pgn;
     playingSnapshot = true;
     viewer.pgn = game.pgn;
@@ -68,10 +68,15 @@ viewer.addEventListener('rungine-position', () => {
     const root = viewer.shadowRoot;
     const rendered = Number(root.querySelector('[data-ply]')?.dataset.ply);
     if (!Number.isInteger(rendered)) return;
+    const moves = root.querySelectorAll('.moves button:not(.root)');
+    if (openAtEnd) {
+      displayedPly = Math.max(0, moves.length - 1);
+      openAtEnd = false;
+    }
     // A replacement PGN starts at zero. Restore the last displayed position
     // in one step, then give each new position its own painted frame.
     if (rendered < displayedPly) {
-      root.querySelectorAll('.moves button')[displayedPly - 1]?.click();
+      moves[displayedPly - 1]?.click();
       return;
     }
     if (rendered > displayedPly) {
@@ -83,7 +88,7 @@ viewer.addEventListener('rungine-position', () => {
         pieces: [...root.querySelectorAll('.square')].map(s => s.querySelector('.piece')?.getAttribute('aria-label') || null)
       } }));
     }
-    if (rendered < game.moves.length) root.querySelector('button[aria-label="Next move"]')?.click();
+    if (rendered < moves.length) root.querySelector('button[aria-label="Next move"]')?.click();
     else {
       viewer.dataset.game = String(game.id);
       viewer.dataset.plies = String(rendered);

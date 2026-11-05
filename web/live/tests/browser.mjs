@@ -131,7 +131,26 @@ try {
  report.ngnSource = JSON.parse(await readFile('third_party/ngn/SOURCE.json', 'utf8')).commit;
  const sorted = report.samples.map(s => s.lagMs).sort((a, b) => a - b);
  report.p95Ms = sorted[Math.ceil(sorted.length * .95) - 1]; report.maxMs = sorted.at(-1);
- assert(report.p95Ms <= 1000, `p95 lag ${report.p95Ms}ms`);
+ // An opening contributes PGN plies that do not appear in searched moves.
+ const opening = { ...index.games[0], id: 99, state: 'running' };
+ fixtures.set('/opening/index.json', { version: 1, games: [opening], retained: 64 });
+ const game = { ...opening, moves: [{ Ply: 3 }, { Ply: 4 }], pgn: '[Event "Opening"]\n\n1. e4 e5 2. Nf3 Nc6 *' };
+ fixtures.set('/opening/game-99.json', game);
+ const openingPage = pages[0];
+ await openingPage.goto(origin + '/web/live/?feed=/opening/');
+ await openingPage.waitForFunction(() => document.querySelector('rungine-viewer').dataset.plies === '4');
+ const openingChess = new Chess(); openingChess.loadPgn(game.pgn);
+ assert.equal(await openingPage.locator('rungine-viewer [data-fen]').getAttribute('data-fen'), openingChess.fen());
+ // Reload a longer snapshot and verify restoration advances through all plies.
+ game.moves.push({ Ply: 5 }, { Ply: 6 });
+ game.pgn = '[Event "Opening"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 *';
+ await openingPage.waitForFunction(() => document.querySelector('rungine-viewer').dataset.plies === '6');
+ openingChess.loadPgn(game.pgn);
+ assert.equal(await openingPage.locator('rungine-viewer [data-fen]').getAttribute('data-fen'), openingChess.fen());
+ opening.state = game.state = 'finished';
+ await openingPage.reload();
+ await openingPage.waitForFunction(() => document.querySelector('rungine-viewer').dataset.plies === '6');
+ assert.equal(await openingPage.locator('rungine-viewer [data-fen]').getAttribute('data-fen'), openingChess.fen());
  // UI boundaries: empty, one, limit, realistic longer list and long names.
  const page = pages[0];
  for (const count of [0, 1, 8, 12]) {
@@ -159,6 +178,7 @@ try {
   }
   if (count > 8) { await page.locator('#more').click(); assert.equal(await page.locator('.game').count(), count); }
  }
+ assert(report.p95Ms <= 1000, `p95 lag ${report.p95Ms}ms`);
  // Recover inline from an unavailable feed; no modal and no unhandled rejection.
  await page.goto(origin + '/web/live/?feed=/unavailable/');
  await page.getByRole('status').filter({ hasText: 'Reconnecting' }).waitFor();
