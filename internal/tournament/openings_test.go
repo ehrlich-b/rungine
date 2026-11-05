@@ -306,3 +306,33 @@ func TestMandatoryDrawContinuations(t *testing.T) {
 		})
 	}
 }
+
+func TestBookMaterialCounts(t *testing.T) {
+	for _, tc := range []struct{ name, position, reason string }{
+		{"seventeen white", "rnbqkbnr/pppppppp/8/8/8/N7/PPPPPPPP/RNBQKBNR w KQkq -", "more than sixteen white pieces"},
+		{"seventeen black", "rnbqkbnr/pppppppp/n7/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -", "more than sixteen black pieces"},
+		{"sixteen each", "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -", ""},
+		{"promoted material", "rnbqkbnr/pppppppp/8/8/8/Q7/1PPPPPPP/RNBQKBNR w KQkq -", ""},
+	} {
+		for _, format := range []string{"EPD", "PGN"} {
+			t.Run(tc.name+"/"+format, func(t *testing.T) {
+				var book []Opening
+				var err error
+				if format == "EPD" {
+					book, err = LoadOpeningsFromEPD(strings.NewReader("# book\n" + tc.position))
+				} else {
+					book, err = LoadOpeningsFromPGN(strings.NewReader("[Event \"Position\"]\n[FEN \""+tc.position+" 0 1\"]\n\n1. e4 *"), 1)
+				}
+				if tc.reason == "" {
+					if err != nil || len(book) != 1 {
+						t.Fatalf("book = %+v, error = %v", book, err)
+					}
+					return
+				}
+				if err == nil || !strings.Contains(err.Error(), "line 2") || !strings.Contains(err.Error(), tc.reason) || len(book) != 0 {
+					t.Fatalf("book = %+v, error = %v; want line 2 and %s", book, err, tc.reason)
+				}
+			})
+		}
+	}
+}

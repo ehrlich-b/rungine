@@ -16,7 +16,9 @@ func validateOpeningPosition(fen string) error {
 	board := pos.Board()
 	kings := map[notchess.Color]notchess.Square{}
 	pawns := map[notchess.Color]int{}
+	pieces := map[notchess.Color]int{}
 	for sq, piece := range board.SquareMap() {
+		pieces[piece.Color()]++
 		switch piece.Type() {
 		case notchess.King:
 			if _, exists := kings[piece.Color()]; exists {
@@ -35,6 +37,14 @@ func validateOpeningPosition(fen string) error {
 			if sq.Rank() == notchess.Rank1 || sq.Rank() == notchess.Rank8 {
 				return fmt.Errorf("opening position pawn on back rank at %s", sq)
 			}
+		}
+	}
+	for _, side := range []struct {
+		color notchess.Color
+		name  string
+	}{{notchess.White, "white"}, {notchess.Black, "black"}} {
+		if pieces[side.color] > 16 {
+			return fmt.Errorf("opening position has more than sixteen %s pieces", side.name)
 		}
 	}
 	if len(kings) != 2 {
