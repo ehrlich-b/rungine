@@ -41,5 +41,11 @@ the aggregate is the median of those three medians. On a busy host, repeat or
 alternate variants when a small gain is inconclusive. A depth-limited parity
 check is independent of timed search throughput.
 
+NPS, parity and summary outputs must be new paths outside the checkout. The
+tools refuse to overwrite an existing result, including an interrupted run.
+Use a separate directory for each comparison and retain that directory with
+the report. The summary records SHA-256 hashes of all four measurement inputs;
+cite the numbers from those exact files when reporting throughput.
+
 `--profile /tmp/profile` captures the engine child's Node CPU profile (create
 the directory first); `--runs 1` provides a shorter diagnostic measurement.
