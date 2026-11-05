@@ -65,7 +65,9 @@ without overwrite. Output write failures may leave a partial new directory;
 choose another new destination after resolving the failure.
 
 The PGN preflight requires a header block and trailing result marker, rejects
-multiple header blocks and caps each file at 192 KiB. It does not validate chess
+multiple header blocks and caps each file at 192 KiB. Brace and semicolon comments
+are ignored during preflight, including quoted headers, while their original
+bytes remain in the packaged content. It does not validate chess
 legality or qualify engine strength. Consumers still use their PGN parser. A
 byte hash proves integrity only, not source trust, rating or chess qualification.
 

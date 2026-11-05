@@ -79,6 +79,34 @@ class PackTests(unittest.TestCase):
             # A listed authentic path with modified bytes must fail verification.
             PACK.source_evidence(original, annotated.read_bytes(), NGN / "SOURCES.json", PACK.read_json(NGN / "SOURCES.json"))
 
+    def test_comment_headers_are_not_game_headers(self):
+        original = GAMES[0][0]
+        data = original.read_bytes()
+        comment = b'{ Analyst quotation:\n[Event "quoted event"]\n[Extra "quoted tag"]\n}\n'
+        variants = [
+            data.replace(b"1. f3", b"1. f3 " + comment),
+            data.replace(b'[Site', comment + b'[Site'),
+            data.replace(b'NGN rating screen, 10+0.1', b'NGN { ; \\"quoted\\" }')
+            + b'; [Event "quoted event"] { ignored brace\n',
+        ]
+        sidecar = self.sidecar()
+        baseline = PACK.pack([(original, sidecar)], self.root / "original")["games"][0]
+        for index, annotated in enumerate(variants):
+            with self.subTest(index=index):
+                path = self.root / "annotated.pgn"
+                path.write_bytes(annotated)
+                output = self.root / f"pack-{index}"
+                record = PACK.pack([(path, sidecar)], output)["games"][0]
+                self.assertEqual((record["runId"], record["sourceGameId"]),
+                                 (baseline["runId"], baseline["sourceGameId"]))
+                self.assertNotEqual(record["contentSha256"], baseline["contentSha256"])
+                self.assertEqual(record["contentSha256"], hashlib.sha256(annotated).hexdigest())
+                self.assertEqual((output / record["pgn"]).read_bytes(), annotated)
+                # A real header after movetext must still fail, even after comments.
+                path.write_bytes(annotated + b'\n[Extra "second game"]\n1. e4 *\n')
+                with self.assertRaisesRegex(ValueError, "header after movetext"):
+                    PACK.pack([(path, sidecar)], self.root / f"bad-{index}")
+
     def test_unknown_provenance_and_metadata_conflict(self):
         sidecar = self.sidecar(source="/private/ignored", provenance={"source": "/private/ignored"})
         record = PACK.pack([(GAMES[0][0], sidecar)], self.root / "pack")["games"][0]

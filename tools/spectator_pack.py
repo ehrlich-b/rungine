@@ -10,6 +10,18 @@ import sys
 MAX_PGN_BYTES = 192 * 1024
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 TAG = re.compile(r'^\s*\[([A-Za-z0-9_]+)\s+"(?:[^"\\]|\\.)*"\]\s*$', re.MULTILINE)
+PGN_TEXT = re.compile(r'"(?:[^"\\]|\\.)*"|\{[^}]*\}|;[^\r\n]*')
+
+
+def without_comments(text):
+    def mask(match):
+        value = match[0]
+        # Quoted tag values may themselves contain comment delimiters.
+        if value.startswith('"'):
+            return value
+        return re.sub(r'[^\r\n]', ' ', value)
+
+    return PGN_TEXT.sub(mask, text)
 
 
 def object_value(value, field):
@@ -67,8 +79,9 @@ def pgn_bytes(path):
     text = data.decode("utf-8")
     if text.lstrip().startswith(("{", "[\"")) or path.suffix.lower() == ".json":
         raise ValueError("JSON/portable strength is not a PGN move source; supply PGN output")
-    tags = list(TAG.finditer(text))
-    if not tags or text[:tags[0].start()].strip():
+    structure = without_comments(text)
+    tags = list(TAG.finditer(structure))
+    if not tags or structure[:tags[0].start()].strip():
         raise ValueError("expected a single PGN with headers and movetext")
     names = [m[1] for m in tags]
     if len(names) != len(set(names)):
@@ -76,10 +89,10 @@ def pgn_bytes(path):
     # Headers must form one block. Do not parse, normalize or adjudicate chess.
     end = 0
     for tag in tags:
-        if text[end:tag.start()].strip():
+        if structure[end:tag.start()].strip():
             raise ValueError("expected one game per PGN; header after movetext")
         end = tag.end()
-    body = text[end:]
+    body = structure[end:]
     if not re.search(r'(?:^|\s)(?:1-0|0-1|1/2-1/2|\*)\s*\Z', body):
         raise ValueError("PGN movetext must end in a result marker")
     return data
