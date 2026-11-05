@@ -1,0 +1,92 @@
+[
+  {
+    "file": "session101-speed/net-rebalanced-t74/games.pgn",
+    "sha256": "c24e5fa50255b9cef9aabd5ea19c7d88f4252f1a685b70bbd39d5de6d53aba6b",
+    "games": 1000
+  },
+  {
+    "file": "session109/net-wdl050/games.pgn",
+    "sha256": "b51ff9735bbe22f9e9aaf0b2c300fde70c5835178222ef17639e076714d7ca98",
+    "games": 1000
+  },
+  {
+    "file": "session113-vector/gate/games.pgn",
+    "sha256": "9f034d04e6b1e5d7083ef9fd6e2901cd00bb9b1977993ba69f4db8df80b51144",
+    "games": 1000
+  },
+  {
+    "file": "session115-search/qsearch/games.pgn",
+    "sha256": "5bcc333215a9be1820cfd6818b8565ea41cfd93733f55dc52beb07b700c1a69d",
+    "games": 3130
+  },
+  {
+    "file": "session117-search/continuation/games.pgn",
+    "sha256": "49b91ffaeced87856ed04689d966d775343b4e94c44c5e3cdb8ed4f2b990a8c0",
+    "games": 2181
+  },
+  {
+    "file": "session138-net/screen/games.pgn",
+    "sha256": "27d446152eefeb5dd6cc7740b13f170838981acaa5b7afc41ab4b1a214539ce6",
+    "games": 1000
+  },
+  {
+    "file": "session139/continuation/games.pgn",
+    "sha256": "e1e031e56a509b8c333c6290465815ffa98d7ced7c6d0409c92a33ab0a72b9b9",
+    "games": 2210
+  },
+  {
+    "file": "session139/pawn/games.pgn",
+    "sha256": "5bb33a6b7c00c7c52cbf313eece690b73868a8aab3469c9379584c3f11174f86",
+    "games": 4987
+  },
+  {
+    "file": "session139/probcut/games.pgn",
+    "sha256": "eaa46461c7ffe6927582b2f367d8ededbc8788d8fea946ca8d6c5b57df40af30",
+    "games": 4862
+  },
+  {
+    "file": "session80/ngn-width/games.pgn",
+    "sha256": "baf2e417015761018464cd38d3c4cd34ca9cd0c1de4305d9fce39b32ba9c260c",
+    "games": 400
+  },
+  {
+    "file": "session81/singular-nonreg/games.pgn",
+    "sha256": "bb5783d5ad08886a067025869ad6240fec2f8b365272c0d311a6da6ac690d007",
+    "games": 400
+  },
+  {
+    "file": "session82/net-final115/games.pgn",
+    "sha256": "addeb4c3f347d44d03d859d53efc4354368413d0fe38ed1f17aeec6efef58f0d",
+    "games": 1000
+  },
+  {
+    "file": "session83/net-transfer/games.pgn",
+    "sha256": "0b191905562342446a2279f583a4139e5a8ec7d67a559d8f4a42c0e6126864d5",
+    "games": 400
+  },
+  {
+    "file": "session83/provenance/games.pgn",
+    "sha256": "6602f5b39279c281e8159f22f242f5d1afab393c31ee2101029f412a4ae130d0",
+    "games": 3237
+  },
+  {
+    "file": "session87/net-final174/games.pgn",
+    "sha256": "6aed4843bea6e897cedc0e262e4317270f44b2e0d985e52287d50a2b9f1da03a",
+    "games": 1000
+  },
+  {
+    "file": "session87/true-width/games.pgn",
+    "sha256": "3a406653ba7a930896c9c8185a81235f8f285eaf63a2ade1efc40a6d0017e2ca",
+    "games": 400
+  },
+  {
+    "file": "session93/net-moderated-t74/games.pgn",
+    "sha256": "c868da5db69b332322c1cc63f9b4ac625fd63c2d8326a3afb85520bd709fd6aa",
+    "games": 1000
+  },
+  {
+    "file": "session93/net-volume-control/games.pgn",
+    "sha256": "8769e48a4479eea9e67f8a5e4b7c37c9555c67d80a7b8042ae00a40beb901f4c",
+    "games": 1000
+  }
+]

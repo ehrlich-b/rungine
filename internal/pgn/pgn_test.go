@@ -1,6 +1,7 @@
 package pgn
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -512,21 +513,45 @@ func TestUnclosedVariation(t *testing.T) {
 		next                  bool
 	}{
 		{"eof", "1. e4 (1. d4", "line 1, column 13", false},
-		{"result", "1. e4 (1. d4 1-0", "line 1, column 14", false},
-		{"tag", "1. e4 (1. d4\n[Event \"Next\"]\n1. d4 *", "line 2, column 1", true},
+		{"nested eof", "1. e4 (1. d4 (1. c4", "line 1, column 20", false},
+		{"white result", "1. e4 (1. d4 1-0\n[Event \"Next\"]\n[White \"Alice\"]\n1. d4 *", "line 1, column 14", true},
+		{"black result", "1. e4 (1. d4 0-1\n[Event \"Next\"]\n1. d4 *", "line 1, column 14", true},
+		{"draw result", "1. e4 (1. d4 1/2-1/2\n[Event \"Next\"]\n1. d4 *", "line 1, column 14", true},
+		{"ongoing result", "1. e4 (1. d4 *\n[Event \"Next\"]\n1. d4 *", "line 1, column 14", true},
+		{"tag", "1. e4 (1. d4\n[Event \"Next\"]\n[White \"Alice\"]\n1. d4 *", "line 2, column 1", true},
+		{"nested tag", "1. e4 (1. d4 (1. c4\n[Event \"Next\"]\n1. d4 *", "line 2, column 1", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := NewParser(strings.NewReader(tc.input))
 			g, err := p.ParseGame()
-			if g != nil || err == nil || !strings.Contains(err.Error(), tc.location) {
-				t.Fatalf("game=%v error=%v, want %s", g, err, tc.location)
+			if g != nil || !errors.Is(err, ErrUnmatchedParen) || !strings.Contains(err.Error(), tc.location) {
+				t.Fatalf("game=%v error=%v, want unmatched parenthesis at %s", g, err, tc.location)
 			}
 			if tc.next {
 				g, err = p.ParseGame()
-				if err != nil || g.Tags[TagEvent] != "Next" {
+				if err != nil || g == nil {
 					t.Fatalf("next game=%v error=%v", g, err)
+				}
+				if g.Tags[TagEvent] != "Next" || g.Result != "*" || strings.Join(g.MainLine(), " ") != "d4" {
+					t.Fatalf("next game tags=%v result=%q moves=%v", g.Tags, g.Result, g.MainLine())
 				}
 			}
 		})
+	}
+}
+
+func TestGameBoundaryPreservesFirstTag(t *testing.T) {
+	p := NewParser(strings.NewReader("[Event \"First\"]\n1. e4\n[Event \"Next\"]\n[White \"Alice\"]\n1. d4 *"))
+	for _, event := range []string{"First", "Next"} {
+		game, err := p.ParseGame()
+		if err != nil || game == nil {
+			t.Fatalf("game=%v error=%v", game, err)
+		}
+		if game.Tags[TagEvent] != event {
+			t.Errorf("event=%q, want %q", game.Tags[TagEvent], event)
+		}
+		if event == "Next" && game.Tags[TagWhite] != "Alice" {
+			t.Errorf("missing subsequent tag: %v", game.Tags)
+		}
 	}
 }
