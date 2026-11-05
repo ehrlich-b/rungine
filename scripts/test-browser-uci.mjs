@@ -51,13 +51,29 @@ try {
   await run('main',['setoption name Hash value 8','setoption name Threads value 2','setoption name Move Overhead value 0','setoption name UseNNUE value false','setoption name OwnBook value true','isready'],'readyok');
   const book=summary(await run('main',['position startpos','go depth 3']));assert(book.bestmove!=='0000');
   await run('main',['setoption name Threads value 1','setoption name UseNNUE value true','setoption name OwnBook value false','setoption name EvalFile value <embedded>','setoption name MultiPV value 3','isready'],'readyok');
-  const multi=await run('main',['position startpos','go depth 3']);
-  const rows=multi.lines.filter(l=>l.startsWith('info depth 3 '));
+  const multi=await run('main',['position startpos','go depth 4']);
+  const rows=multi.lines.filter(l=>l.startsWith('info depth 4 '));
   assert.equal(rows.length,3,multi.lines.join('\n'));
   assert.deepEqual(rows.map(l=>Number(l.match(/multipv (\d+)/)[1])),[1,2,3]);
   assert.equal(new Set(rows.map(l=>l.match(/pv ([a-h][1-8][a-h][1-8])/)[1])).size,3);
   const scores=rows.map(l=>Number(l.match(/score cp (-?\d+)/)[1])); assert(scores[0]>=scores[1] && scores[1]>=scores[2]);
-  for(const row of rows) {const c=new Chess();for(const m of row.split(' pv ')[1].split(' '))c.move({from:m.slice(0,2),to:m.slice(2,4),promotion:m[4]});}
+  for(const row of rows) {
+   const pv=row.split(' pv ')[1].split(' ');assert(pv.length>1,`missing continuation: ${row}`);
+   const c=new Chess();for(const m of pv)c.move({from:m.slice(0,2),to:m.slice(2,4),promotion:m[4]});
+  }
+  const exhausted=[];
+  for(const width of [1,3])for(const side of ['w','b'])for(const limit of ['depth 10','nodes 1000000','movetime 1000 depth 10']) {
+   await run('main',[`setoption name MultiPV value ${width}`,'isready'],'readyok');
+   const c=new Chess();if(side==='b')c.move('e4');
+   const clocks=side==='w'?'wtime 0 btime 1000':'wtime 1000 btime 0';
+   const result=await run('main',[`position fen ${c.fen()}`,`go ${clocks} ${limit}`]);
+   const value=summary(result);assert(value.elapsed<100,JSON.stringify(value));
+   assert.equal(value.depth,0,'exhausted clock started a search');
+   c.move({from:value.bestmove.slice(0,2),to:value.bestmove.slice(2,4),promotion:value.bestmove[4]});
+   exhausted.push({width,side,limit,...value});
+  }
+  const zeroClocks=await run('main',['position startpos','go wtime 0 btime 0 depth 10']);
+  assert.equal(summary(zeroClocks).depth,0);assert(zeroClocks.elapsed<100);
   await run('main',['setoption name MultiPV value 1','ucinewgame','isready'],'readyok');
   const nodes=summary(await run('main',['position startpos','go nodes 1000'])); assert(nodes.nodes<=1000);assert(nodes.bestmove!=='0000');
   const clockGame=new Chess(),clocks=[];let white=1000,black=1000;
@@ -71,7 +87,7 @@ try {
   }
   const movesToGo=summary(await run('main',['position startpos','go wtime 1000 btime 1000 winc 10 binc 10 movestogo 10 depth 4 nodes 10000']));
   assert(movesToGo.elapsed<1000);
-  save('protocol.json',{handshake:handshake.lines,multi:multi.lines,book,nodes,clocks,movesToGo});
+  save('protocol.json',{handshake:handshake.lines,multi:multi.lines,exhausted,zeroClocks,book,nodes,clocks,movesToGo});
  } else if(mode==='hash') {
   await init('kept');await run('kept',['setoption name Move Overhead value 0','isready'],'readyok');const pairs=[];
   // Same 40 positions, paired in alternating order; each fresh worker loads its

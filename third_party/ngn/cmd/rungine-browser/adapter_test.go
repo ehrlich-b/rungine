@@ -1,11 +1,82 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/ehrlich-b/ngn/engine"
 )
+
+func TestMultiPVContinuations(t *testing.T) {
+	var lines []string
+	a, err := newAdapter(func(line string) { lines = append(lines, line) }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"setoption name MultiPV value 3", "go depth 4"} {
+		if err := a.command(command); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := 0
+	for _, line := range lines {
+		if !strings.HasPrefix(line, "info depth 4 ") {
+			continue
+		}
+		rows++
+		pv := strings.Fields(strings.Split(line, " pv ")[1])
+		if len(pv) < 2 {
+			t.Fatalf("missing searched continuation: %s", line)
+		}
+		p := a.position.Copy()
+		for _, text := range pv {
+			m, err := engine.ParseUCIMove(p, text)
+			if err != nil {
+				t.Fatalf("illegal PV %s: %v", line, err)
+			}
+			p.GameMakeMove(m)
+		}
+	}
+	if rows != 3 {
+		t.Fatalf("got %d ranked lines: %v", rows, lines)
+	}
+}
+
+func TestExhaustedClocksWithLimits(t *testing.T) {
+	var lines []string
+	a, err := newAdapter(func(line string) { lines = append(lines, line) }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, width := range []int{1, 3} {
+		for _, position := range []string{"position startpos", "position startpos moves e2e4"} {
+			for _, clocks := range []string{"wtime 0 btime 0", "wtime 0 btime 1000", "wtime 1000 btime 0"} {
+				// Only the side whose clock is exhausted must return immediately.
+				if (strings.HasSuffix(position, "e2e4") && clocks == "wtime 0 btime 1000") ||
+					(!strings.HasSuffix(position, "e2e4") && clocks == "wtime 1000 btime 0") {
+					continue
+				}
+				for _, limit := range []string{"depth 10", "nodes 1000000", "movetime 1000 depth 10"} {
+					t.Run(fmt.Sprintf("%d/%s/%s/%s", width, position, clocks, limit), func(t *testing.T) {
+						lines = nil
+						for _, command := range []string{fmt.Sprintf("setoption name MultiPV value %d", width), position, "go " + clocks + " " + limit} {
+							if err := a.command(command); err != nil {
+								t.Fatal(err)
+							}
+						}
+						if len(lines) != 1 || !strings.HasPrefix(lines[0], "bestmove ") {
+							t.Fatalf("exhausted clock searched: %v", lines)
+						}
+						if _, err := engine.ParseUCIMove(a.position, strings.TrimPrefix(lines[0], "bestmove ")); err != nil {
+							t.Fatal(err)
+						}
+					})
+				}
+			}
+		}
+	}
+}
 
 func TestGameLifetime(t *testing.T) {
 	var lines []string

@@ -84,7 +84,9 @@ infinite, including combined limits. Clock values are milliseconds. The upstream
 time manager allocates the side-to-move budget and reserves Move Overhead
 (default 100 ms); zero overhead is useful for controlled movetime measurements.
 Pure depth/node searches have no clock deadline. The default depth ceiling is the
-engine's MaximumDepth. Terminal positions return `bestmove 0000`. Invalid input
+engine's MaximumDepth. An explicitly exhausted side-to-move clock returns a legal
+fallback immediately, even with a depth, node or movetime limit; `infinite`
+continues to disable clock limits. Terminal positions return `bestmove 0000`. Invalid input
 and load failures produce `info string` diagnostics. `isready` waits for worker
 initialization and prior configuration. During an active search, the supervisor answers `isready` immediately without
 stopping the search.
@@ -100,7 +102,7 @@ no root-move exclusion API, MultiPV>1 searches each legal child with the shared
 engine and ranks complete rounds of equal depth. Depth one evaluates each legal
 child; deeper rounds search its replies. Scores are converted back to the root
 side's perspective, including mate distance. Only completed rounds are published,
-with distinct moves and `multipv 1`, `2`, etc.; interrupted rounds retain the last
+with distinct moves, searched continuations and `multipv 1`, `2`, etc.; interrupted rounds retain the last
 complete result. This costs more than single-PV search, especially at large widths.
 
 The supervisor returns `bestmove` from the latest completed rank-one PV on stop

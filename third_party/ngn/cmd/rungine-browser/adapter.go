@@ -309,7 +309,13 @@ func (a *adapter) goSearch(words []string) error {
 	if !hasMoveTime && !hasClock {
 		tm = nil
 	}
-	if hasMoveTime && params.MoveTime == 0 && !params.Infinite {
+	remaining := params.WhiteTime
+	if a.position.Turn() == engine.Black {
+		remaining = params.BlackTime
+	}
+	// The upstream manager treats zero clocks plus depth as fixed-depth mode.
+	// Preserve explicit exhausted clocks, including combined finite limits.
+	if !params.Infinite && ((hasMoveTime && params.MoveTime == 0) || (hasClock && remaining == 0)) {
 		a.emit("bestmove " + best.ToString())
 		return nil
 	}
@@ -363,7 +369,9 @@ func (a *adapter) searchMulti(legal []engine.Move, depth int, tm *engine.TimeMan
 					info = &engine.SearchInfo{BestScore: score, Nodes: 1}
 				}
 			} else {
-				info = a.searcher.SearchIterativeDeepening(p, childDepth, tm)
+				// A callback enables the upstream reporting fields, including the
+				// final PV; publish only after the complete root round is ranked.
+				info = a.searcher.SearchIterativeDeepeningWithCallback(p, childDepth, tm, func(*engine.SearchInfo) {})
 			}
 			nodes += info.Nodes
 			if info.Stopped {
