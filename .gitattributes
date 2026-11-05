@@ -1,0 +1,2 @@
+# Preserve exact replay fixture bytes and recognize intentional CRLF line endings.
+web/embed/tests/fixtures/pack/pgn/*.pgn -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol

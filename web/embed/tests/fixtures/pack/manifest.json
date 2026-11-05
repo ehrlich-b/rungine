@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "games": [
+    {
+      "runId": "replay-α",
+      "sourceGameId": "game-1",
+      "contentSha256": "dda647086c35d9ca68c60d9a551581f08b445fe223b0f59afabb45e26212ab25",
+      "pgn": "pgn/dda647086c35d9ca68c60d9a551581f08b445fe223b0f59afabb45e26212ab25.pgn",
+      "bytes": 263,
+      "provenance": {
+        "kind": "inline",
+        "sourceId": null,
+        "white": {
+          "name": null,
+          "version": null,
+          "binarySha256": null,
+          "netSha256": null
+        },
+        "black": {
+          "name": null,
+          "version": null,
+          "binarySha256": null,
+          "netSha256": null
+        }
+      },
+      "sourceEvidence": null
+    },
+    {
+      "runId": "replay-α",
+      "sourceGameId": "game-2",
+      "contentSha256": "f99baba64bc9fdf82e6ee137e94f705877ede12c2fdb1a285cf1377a6e63be57",
+      "pgn": "pgn/f99baba64bc9fdf82e6ee137e94f705877ede12c2fdb1a285cf1377a6e63be57.pgn",
+      "bytes": 90,
+      "provenance": {
+        "kind": "inline",
+        "sourceId": null,
+        "white": {
+          "name": null,
+          "version": null,
+          "binarySha256": null,
+          "netSha256": null
+        },
+        "black": {
+          "name": null,
+          "version": null,
+          "binarySha256": null,
+          "netSha256": null
+        }
+      },
+      "sourceEvidence": null
+    }
+  ]
+}

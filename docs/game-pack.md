@@ -89,3 +89,63 @@ byte counts after the tests pass. `PACK_TMPDIR` selects the temporary directory
 parent. The fixture suite tests deterministic bytes, run-scoped IDs, annotation
 changes, duplicate conflicts, unknown provenance, strength isolation, missing
 PGNs, existing destinations and malformed input.
+
+## Browser admission
+
+`web/embed/pack.ts` exports `readPack(manifest, loadFile, selection?)`. Supply
+the manifest and files as `Response` objects or `Uint8Array` bytes. The optional
+selection is `{ runId, gameId }`; `sourceGameId` becomes envelope `gameId`.
+Without a selection the first manifest game is selected. The reader invokes the
+inherited envelope decoder for every record and invokes the existing viewer PGN
+parser for the selection. All records and all content must pass before admission.
+The returned `games` are full envelopes, with epoch/revision zero and interrupted
+lifecycle: packs do not establish live ordering or a final lifecycle result.
+
+Limits are 512 games, 4 MiB of decoded PGN total, 192 KiB per PGN (the envelope
+limit), and 1 MiB for the manifest. Limits count each game even when files share
+content. Streams are read with a bounded buffer after HTTP decompression;
+compressed `Content-Length` never substitutes for a decoded byte count. UTF-8 is
+strict, byte counts and SHA-256 cover exact bytes, including CRLF and BOM. A BOM
+is retained; the existing PGN parser may reject it when that game is selected.
+
+Every manifest filename is checked before any host loader call. Only relative
+`.pgn` paths with ASCII letters, digits, underscores, hyphens and internal dots
+are accepted; empty/dot segments, URLs, percent escapes, backslashes, Windows
+device names and trailing dots are rejected. The reader never resolves URLs.
+The host controls the root, redirect policy and any local filesystem symlink
+policy. The example below uses a trusted same-origin directory and rejects
+redirects. Do not provide a host loader that follows untrusted redirects or
+symlinks outside its pack directory.
+
+The standalone `<rungine-viewer>` exposes the same admission as an atomic load:
+
+```js
+const viewer = document.querySelector('rungine-viewer');
+await viewer.loadPack(
+  await fetch('/replays/manifest.json', { redirect: 'error' }),
+  relative => fetch('/replays/' + relative, { redirect: 'error' }),
+  { runId: 'publisher-persistent-run-id', gameId: 'local-game-1' },
+);
+```
+
+Only a successful load replaces the board and resets playback. A rejected load
+preserves the selected game, board, cursor and playing/paused state. A newer
+load or disconnection supersedes an older pending archive. Failures reject with
+`PackAdmissionError` and emit `rungine-pack-error` with structured
+`{ code, runId, gameId, cause }` detail; manifest-wide errors have null IDs.
+There are no dialogs. Hash success reports `integrity: "sha256-verified"` and
+`independentlyAudited: false`; provenance identities remain publisher claims.
+
+Focused admission tests (use the shared Playwright browser cache):
+
+```sh
+node --test web/embed/tests/pack.test.mjs
+npm run build:viewer --prefix frontend
+PLAYWRIGHT_BROWSERS_PATH=/work/cache/ms-playwright node web/embed/tests/pack.browser.mjs
+```
+
+`PACK_TMPDIR` selects the unit compiler's scratch parent. `PACK_EVIDENCE` selects
+the browser evidence directory (default `../evidence`), containing measured
+`admission.json` and desktop/phone captures. The browser verifies valid A remains
+selected after corrupt B, missing content, decoded overflow and illegal moves;
+it also checks real HTTP gzip and superseded requests using small fixtures.

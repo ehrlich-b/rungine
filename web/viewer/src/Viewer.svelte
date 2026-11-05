@@ -8,7 +8,8 @@
   import EvalBar from '../../../frontend/src/components/EvalBar.svelte';
   import { parseGame } from './pgn';
   import type { EngineLine } from '../../../frontend/src/lib/engineInfo';
-  let { source, host, seek, line, preview }: { preview: Writable<boolean>; source: Writable<{ pgn: string; src: string }>; host: HTMLElement; seek: Writable<{ ply: number }>; line: Writable<(EngineLine & { fen: string }) | null> } = $props();
+  import type { ViewerSource } from './index';
+  let { source, host, seek, line, preview }: { preview: Writable<boolean>; source: Writable<ViewerSource>; host: HTMLElement; seek: Writable<{ ply: number }>; line: Writable<(EngineLine & { fen: string }) | null> } = $props();
   let game = $state<ReturnType<typeof parseGame> | null>(null);
   let error = $state('');
   let loading = $state(false);
@@ -81,7 +82,7 @@
   let elapsed = $derived(game?.times[ply]);
   let tab = $derived(game ? { ...game.tab, currentId: ply ? String(ply) : 'root' } : null);
   $effect(() => {
-    const { pgn, src } = $source;
+    const { pgn, src, admitted } = $source;
     const abort = new AbortController();
     untrack(() => { playing = false; game = null; error = ''; ply = 0; loading = !!src; });
     const load = (text: string) => {
@@ -90,7 +91,8 @@
       catch { error = 'Unable to read this PGN. Check the moves and try again.'; }
       loading = false;
     };
-    if (src) fetch(src, { signal: abort.signal }).then(response => {
+    if (admitted) { game = admitted.game; loading = false; }
+    else if (src) fetch(src, { signal: abort.signal }).then(response => {
       if (!response.ok) throw new Error(String(response.status));
       return response.text();
     }).then(load).catch(() => { if (!abort.signal.aborted) { error = 'Unable to load this game.'; loading = false; } });
@@ -135,7 +137,7 @@
   }
 </script>
 
-<div class="viewer" class:annotated={!!game?.scores.some(Boolean) || !!game?.clocks.some(c => c.w || c.b)} data-fen={fen} data-ply={ply} data-analysis-fen={live ? fen : undefined} role="group" aria-label="Chess game viewer">
+<div class="viewer" class:annotated={!!game?.scores.some(Boolean) || !!game?.clocks.some(c => c.w || c.b)} data-fen={fen} data-ply={ply} data-analysis-fen={live ? fen : undefined} data-game-id={$source.admitted?.selected.gameId} data-run-id={$source.admitted?.selected.runId} role="group" aria-label="Chess game viewer">
   {#if loading}<p role="status">Loading game…</p>
   {:else if error}<p role="alert">{error}</p>
   {:else if game && tab}
