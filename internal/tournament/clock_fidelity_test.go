@@ -188,8 +188,8 @@ func TestOpeningPositionSentOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = a.broadcastPosition(); err != nil {
-		t.Fatal(err)
+	if result := new(Result); a.broadcastPosition(result) {
+		t.Fatalf("broadcast failed: %+v", result)
 	}
 	for _, e := range []*scripted{w, b} {
 		if len(e.positions) != 1 || len(e.positions[0]) != 2 {

@@ -21,7 +21,7 @@ func NewReplay(fen string) (*Replay, error) {
 		if err != nil {
 			return nil, err
 		}
-		pos = game.inner.Position()
+		pos = game.position
 	}
 	return &Replay{position: pos}, nil
 }
