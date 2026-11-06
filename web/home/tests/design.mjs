@@ -70,6 +70,21 @@ try {
   await phone.close();
  }
  report.checks.longNamePhoneBounds=true;
+ // The public setter must preserve the phone board minimum for real annotations,
+ // including the evaluation bar, inside the same opaque-origin home frame.
+ const annotatedDemo=await readFile('web/examples/demo/game.pgn','utf8');
+ for(const height of [844,244]) for(const theme of ['light','dark']) {
+  const phone=await browser.newContext({viewport:{width:390,height},colorScheme:theme});const phonePage=await phone.newPage();watch(phonePage);
+  await phonePage.goto(origin+'/parent.html');const phoneFrame=frameOf(phonePage);const phoneViewer=phoneFrame.locator('rungine-viewer');await phoneViewer.locator('[data-ply="40"]').waitFor();
+  await phoneViewer.evaluate((el,pgn)=>{el.pgn=pgn;el.ply=0},annotatedDemo);
+  await phoneViewer.locator('.evaluation').waitFor();await phoneViewer.getByRole('button',{name:'Last move',exact:true}).click();
+  const board=await phoneViewer.locator('.grid').boundingBox();const minimum=height===844?320:150;
+  assert(board && Math.abs(board.width-board.height)<1 && board.width>=minimum,`annotated ${height} ${theme} board: ${JSON.stringify(board)}`);
+  for(const selector of ['.grid','.evaluation','.result','nav','.timeline','.moves .current']) {const box=await phoneViewer.locator(selector).boundingBox();assert(box&&box.x>=-1&&box.y>=-1&&box.x+box.width<=391&&box.y+box.height<=height+1,`annotated ${height} ${theme} ${selector}: ${JSON.stringify(box)}`);}
+  const bounds=await phoneFrame.locator('body').evaluate(el=>({width:el.scrollWidth,height:el.scrollHeight}));assert(bounds.width<=390&&bounds.height<=height,JSON.stringify(bounds));
+  await phone.close();
+ }
+ report.checks.annotatedPhoneBounds=true;
  await viewer.evaluate(el=>el.pgn='[Result "*"]\n\n1. e4 {[%eval 0.45] [%clk 0:04:59]} *');await viewer.getByRole('button',{name:'Last move',exact:true}).click();assert.equal(await viewer.locator('[data-clock="w"]').textContent(),'0:04:59');assert.equal(await viewer.locator('[data-eval]').textContent(),'+0.45');report.checks.annotationsPresent=true;
  await viewer.evaluate(el=>el.pgn='[Result "*"]\n\n1. e4 *');await viewer.getByRole('button',{name:'Last move',exact:true}).click();assert.equal(await viewer.locator('[data-clock]').count(),0);assert.equal(await viewer.locator('.graph').count(),0);report.checks.annotationsAbsent=true;
  assert.equal(await frame.locator('body').evaluate(()=>window.animationCalls),0);assert.equal(await viewer.evaluate(el=>el.shadowRoot.getAnimations().length),0);report.checks.reducedMotion=true;

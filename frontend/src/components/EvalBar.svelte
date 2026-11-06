@@ -44,7 +44,7 @@
 <style>
   .evalbar {
     position: relative;
-    width: 20px;
+    width: var(--eval-bar-width, 20px);
     align-self: stretch;
     flex-shrink: 0;
     min-height: 100px;
@@ -76,7 +76,7 @@
     right: 0;
     text-align: center;
     font-family: ui-monospace, SFMono-Regular, monospace;
-    font-size: 0.6rem;
+    font-size: var(--eval-label-size, 0.6rem);
     font-weight: 600;
     line-height: 1;
     padding: 2px 0;

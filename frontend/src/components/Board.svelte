@@ -340,6 +340,7 @@
   .grid {
     position: relative;
     display: grid;
+    width: calc(var(--size) * 8);
     grid-template-columns: repeat(8, var(--size));
     grid-template-rows: repeat(8, var(--size));
     border: 1px solid var(--border-strong);
