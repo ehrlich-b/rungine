@@ -10,6 +10,7 @@ function updateLinks() {
 function choose(id, ply=0) {
   selected = games.find(game => game.id === id) || games[0];
   selector.value = selected.id;
+  document.querySelector('#rival').textContent = selected.label;
   viewer.pgn = selected.pgn;
   viewer.ply = Number.isFinite(ply) ? Math.max(0, Math.floor(ply)) : 0;
 }
