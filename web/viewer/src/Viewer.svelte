@@ -96,7 +96,7 @@
     <div class="board-area" bind:clientWidth={width} bind:clientHeight={height}>
       <div class="board-row">
         {#if hasEval}<div class="evaluation" aria-label="Evaluation" title="White's advantage"><EvalBar cp={score?.cp ?? null} mate={score?.mate ?? null} mateWinner={score?.mateWinner ?? null} /></div>{/if}
-        <Board {fen} lastMove={ply ? tab.nodes[String(ply)].uci : null} {arrows} size={Math.max(compact ? 4 : 12, Math.min(compact ? 80 : 44, (width - (hasEval ? 32 : 0) - 20) / 8, compact ? (height - 2) / 8 : 80))} />
+        <Board {fen} lastMove={ply ? tab.nodes[String(ply)].uci : null} {arrows} size={Math.max(compact ? 4 : 12, Math.min(compact ? 80 : 44, (width - (hasEval ? (compact ? 12 : 32) : 0) - 20) / 8, compact ? (height - 2) / 8 : 80))} />
       </div>
     </div>
     {#if clock?.w || clock?.b || elapsed}
@@ -167,7 +167,7 @@
   :global(:host([compact])) header div { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   :global(:host([compact])) .meta, :global(:host([compact])) .annotations, :global(:host([compact])) .graph-header, :global(:host([compact])) .graph { display:none; }
   :global(:host([compact])) .board-area { grid-column:1; min-width:0; min-height:0; height:100%; display:grid; align-items:center; }
-  :global(:host([compact])) .board-row { gap:4px; }
+  :global(:host([compact])) .board-row { gap:4px; --eval-bar-width:6px; --eval-label-size:0; }
   :global(:host([compact])) .move-list { grid-column:2; grid-row:2; min-height:0; overflow:hidden; border:0; }
   :global(:host([compact])) .move-list :global(.moves) { box-sizing:border-box; height:100%; max-height:none; min-height:0; padding:2px; }
   :global(:host([compact])) .move-list :global(button) { min-height:24px; padding:1px 4px; font-size:12px; }
