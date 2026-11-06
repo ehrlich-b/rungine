@@ -425,17 +425,17 @@ test('layout: 390 and 1440, empty, one and eight players with 20 games', async (
   for(const width of [390,1440]){
     await page.setViewportSize({width,height:width===390?844:1000});await page.goto('/#/tournaments');await page.reload();
     await page.getByRole('button',{name:'Remove player 2',exact:true}).click();await page.getByRole('button',{name:'Remove player 1',exact:true}).click();
-    await expect(page.getByRole('button',{name:'Start tournament'})).toBeDisabled();
+    await expect(page.getByRole('button',{name:/^Start (new )?tournament$/})).toBeDisabled();
     await page.screenshot({path:path.join(evidence,`tournament-${width}-0.png`),fullPage:true});shots.push(`tournament-${width}-0.png`);
     await page.getByRole('button',{name:'Add player',exact:true}).click();
     await page.getByLabel('Name',{exact:true}).fill('ngn · A very long challenger name for the tournament');
     await page.screenshot({path:path.join(evidence,`tournament-${width}-1.png`),fullPage:true});shots.push(`tournament-${width}-1.png`);
     for(let i=1;i<8;i++)await page.getByRole('button',{name:'Add player',exact:true}).click();
     for(let i=0;i<8;i++)await page.getByLabel('Name',{exact:true}).nth(i).fill(`ngn · Player ${i+1} with a long tournament name`);
-    await page.getByLabel('Format',{exact:true}).selectOption('match');await expect(page.getByRole('button',{name:'Start tournament'})).toBeDisabled();
+    await page.getByLabel('Format',{exact:true}).selectOption('match');await expect(page.getByRole('button',{name:/^Start (new )?tournament$/})).toBeDisabled();
     // A 20-game match, followed by eight-player roster editing to verify retained standings.
     for(let i=8;i>2;i--)await page.getByRole('button',{name:`Remove player ${i}`,exact:true}).click();
-    await page.getByLabel('Games per pair').fill('20');await page.getByLabel('Parallel games').fill('4');await page.getByRole('button',{name:'Start tournament'}).click();
+    await page.getByLabel('Games per pair').fill('20');await page.getByLabel('Parallel games').fill('4');await page.getByRole('button',{name:/^Start (new )?tournament$/}).click();
     await expect(page.getByText('20 games completed',{exact:true})).toBeVisible();
     await expect(page.locator('.game')).toHaveCount(8);await expect(page.getByRole('button',{name:'+12 more',exact:true})).toBeVisible();
     // Keep the 20 results while showing eight long player rows.
