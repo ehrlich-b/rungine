@@ -52,6 +52,24 @@ try {
  await viewer.evaluate(el=>el.setAttribute('src','/slow.pgn'));await viewer.getByText('Loading game…').waitFor();report.checks.loading=true;await viewer.locator('[data-ply="0"]').waitFor();await viewer.evaluate(el=>el.removeAttribute('src'));
  const long=await readFile('web/viewer/tests/fixtures/long.pgn','utf8');const chess=new Chess();chess.loadPgn(long);const moves=chess.history();const headers=long.split('\n\n')[0]+'\n\n';
  for(const count of [0,1,8,24,25]){const notation=moves.slice(0,count).map((m,i)=>`${i%2===0?Math.floor(i/2)+1+'. ':''}${m}`).join(' ');await viewer.evaluate((el,pgn)=>{el.pgn=pgn;el.ply=0},headers+notation+' *');await viewer.locator('.count').filter({hasText:`0 / ${count}`}).waitFor();assert.match(await viewer.locator('header').innerText(),/White participant with a very long engine build name/);assert.equal(await viewer.locator('.moves button:not(.more)').count(),count===0?1:Math.min(count,24));if(count===25)assert.equal(await viewer.locator('.more').innerText(),'+1 more');}report.checks.longNames=true;report.checks.moveLimits=true;
+ // Long names must not enlarge the compact grid or clip the selected move and controls.
+ for(const height of [844,244]){
+  const phone=await browser.newContext({viewport:{width:390,height}});const phonePage=await phone.newPage();watch(phonePage);
+  await phonePage.goto(origin+'/parent.html');const phoneViewer=frameOf(phonePage).locator('rungine-viewer');await phoneViewer.locator('[data-ply="40"]').waitFor();
+  for(const count of [0,1,8,24,25]){
+   const notation=moves.slice(0,count).map((m,i)=>`${i%2===0?Math.floor(i/2)+1+'. ':''}${m}`).join(' ');
+   await phoneViewer.evaluate((el,pgn)=>{el.pgn=pgn;el.ply=0},headers+notation+' *');
+   await phoneViewer.locator('.count').filter({hasText:`0 / ${count}`}).waitFor();
+   if(count){await phoneViewer.getByRole('button',{name:'Last move',exact:true}).click();await phoneViewer.locator(`[data-ply="${count}"]`).waitFor();}
+   assert.match(await phoneViewer.locator('header div').getAttribute('title'),/White participant with a very long engine build name.*Black participant with a very long engine build name/);
+   const selectors=['.grid','.result','nav','.timeline',...(count?['.moves .current']:[])];
+   for(const selector of selectors){const box=await phoneViewer.locator(selector).boundingBox();assert(box&&box.x>=-1&&box.y>=-1&&box.x+box.width<=391&&box.y+box.height<=height+1,`long names ${height} ${count} ${selector}: ${JSON.stringify(box)}`);}
+   const board=await phoneViewer.locator('.grid').boundingBox();assert(board.width>=(height===844?320:150),`long names ${height} ${count} board: ${board.width}`);
+   if(count===8)await phonePage.screenshot({path:resolve(output,`replay-390x${height}-long-names.png`)});
+  }
+  await phone.close();
+ }
+ report.checks.longNamePhoneBounds=true;
  await viewer.evaluate(el=>el.pgn='[Result "*"]\n\n1. e4 {[%eval 0.45] [%clk 0:04:59]} *');await viewer.getByRole('button',{name:'Last move',exact:true}).click();assert.equal(await viewer.locator('[data-clock="w"]').textContent(),'0:04:59');assert.equal(await viewer.locator('[data-eval]').textContent(),'+0.45');report.checks.annotationsPresent=true;
  await viewer.evaluate(el=>el.pgn='[Result "*"]\n\n1. e4 *');await viewer.getByRole('button',{name:'Last move',exact:true}).click();assert.equal(await viewer.locator('[data-clock]').count(),0);assert.equal(await viewer.locator('.graph').count(),0);report.checks.annotationsAbsent=true;
  assert.equal(await frame.locator('body').evaluate(()=>window.animationCalls),0);assert.equal(await viewer.evaluate(el=>el.shadowRoot.getAnimations().length),0);report.checks.reducedMotion=true;
