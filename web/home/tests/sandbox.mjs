@@ -166,7 +166,7 @@ try {
     const fen=await frame.locator('rungine-viewer [data-fen]').getAttribute('data-fen');
     await waitLine(frame,fen);
     const dimensions=await bounds(frame,width,height);
-    assert.equal(dimensions.color,theme==='dark'?'rgb(24, 37, 33)':'rgb(255, 253, 248)');
+    assert.equal(dimensions.color,theme==='dark'?'rgb(23, 25, 30)':'rgb(250, 250, 246)');
     let file=`frame-${width}-${theme}.png`;
     await page.screenshot({path:resolve(output,file)});report.screenshots.push(file);
     await frame.locator('#analyze').click();

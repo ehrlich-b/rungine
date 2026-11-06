@@ -200,7 +200,7 @@
   function slideIn(node: HTMLElement, offset: SlideOffset) {
     let current: SlideOffset = offset;
     const play = (off: SlideOffset) => {
-      if (!off) return;
+      if (!off || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
       node.animate(
         [
           { transform: `translate(${off.dx}px, ${off.dy}px)` },
@@ -330,9 +330,9 @@
 
 <style>
   .board {
-    --light: #e6dfcf;
-    --dark: #77908a;
-    --highlight: rgba(255, 230, 100, 0.5);
+    --light: var(--board-light, #e6dfcf);
+    --dark: var(--board-dark, #77908a);
+    --highlight: var(--board-highlight, rgba(255, 230, 100, 0.5));
     --piece-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
     display: inline-block;
   }

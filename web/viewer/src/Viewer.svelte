@@ -87,11 +87,11 @@
   }
 </script>
 
-<div class="viewer" data-fen={fen} data-ply={ply} data-analysis-fen={live ? fen : undefined} role="group" aria-label="Chess game viewer">
+<div class="viewer" class:annotated={!!game?.scores.some(Boolean) || !!game?.clocks.some(c => c.w || c.b)} data-fen={fen} data-ply={ply} data-analysis-fen={live ? fen : undefined} role="group" aria-label="Chess game viewer">
   {#if loading}<p role="status">Loading game…</p>
   {:else if error}<p role="alert">{error}</p>
   {:else if game && tab}
-    <header><div><strong>{game.headers.White ?? 'White'}</strong><span class="versus"> vs </span><strong>{game.headers.Black ?? 'Black'}</strong></div><span class="result" aria-label="Result">{game.headers.Result ?? '*'}</span></header>
+    <header><div title={`${game.headers.White ?? 'White'} vs ${game.headers.Black ?? 'Black'}`}><strong>{game.headers.White ?? 'White'}</strong><span class="versus"> vs </span><strong>{game.headers.Black ?? 'Black'}</strong></div><span class="result" aria-label="Result">{game.headers.Result ?? '*'}</span></header>
     <div class="meta">{[game.headers.Event, game.headers.Date?.includes('?') ? '' : game.headers.Date?.replaceAll('.', '·')].filter(Boolean).join(' · ')}</div>
     <div class="board-area" bind:clientWidth={width} bind:clientHeight={height}>
       <div class="board-row">
@@ -130,6 +130,7 @@
       <button onkeydown={key} aria-label="Last move" disabled={ply === game.history.length} onclick={() => go(game!.history.length)}>⏭</button>
       <span class="count" aria-live="off">{ply} / {game.history.length}</span>
     </nav>
+    {#if compact}<div class="timeline"><label for="seek">Position</label><input id="seek" type="range" min="0" max={game.history.length} value={ply} aria-label="Seek position" oninput={(event) => go(Number(event.currentTarget.value))} /><output>{ply} / {game.history.length}</output></div>{/if}
     <div class="move-list" bind:this={list}><AnalysisMoves {tab} limit={host.hasAttribute('compact') ? 24 : undefined} onSelect={(id) => go(id === 'root' ? 0 : Number(id))} /></div>
   {:else}<p role="status">No game loaded.</p>{/if}
 </div>
@@ -180,5 +181,53 @@
   }
   @media(prefers-color-scheme:dark) { .viewer { --surface-1:#182521; --surface-2:#24372f; --text-primary:#e8eee3; --text-muted:#a4b5aa; --border:#374c41; --border-strong:#577361; --accent:#9bd4ae; } }
   @media(max-width:420px) { .viewer { padding:12px; } header { font-size:14px; } }
+  /* The compact home composition leaves the standalone viewer defaults intact. */
+  :global(:host([compact])) .viewer { --surface-1:var(--page); --surface-2:var(--panel); --text-primary:var(--ink); --text-muted:var(--muted); --border:var(--line); --border-strong:var(--line); --accent:var(--blue); --radius-sm:0px; --board-light:var(--board-light-home); --board-dark:var(--board-dark-home); --board-highlight:rgba(76,106,255,.32); background:transparent; border:0; border-radius:0; padding:0; grid-template-columns:minmax(0,1.5fr) minmax(200px,1fr); grid-template-rows:34px minmax(0,1fr) 40px 32px; gap:0 24px; }
+  :global(:host([compact])) .board-area { grid-column:1; grid-row:1 / 3; justify-items:center; background:var(--panel); border-block:1px solid var(--line); }
+  :global(:host([compact])) header { grid-column:2; grid-row:1; align-items:center; border-top:2px solid var(--blue); }
+  :global(:host([compact])) .result { background:var(--signal); color:var(--page); border-radius:0; }
+  :global(:host([compact])) .move-list { grid-column:2; grid-row:2; }
+  :global(:host([compact])) .move-list :global(.moves) { display:grid; grid-template-columns:1fr 1fr; grid-auto-rows:36px; align-content:start; gap:0; padding:0; }
+  :global(:host([compact])) .move-list :global(button) { text-align:left; border-radius:0; border-bottom:1px solid var(--line); margin:0; padding:0 10px; font:13px ui-monospace,monospace; }
+  :global(:host([compact])) .move-list :global(button.more) { grid-column:1 / -1; }
+  :global(:host([compact])) .move-list :global(button.current) { background:var(--blue-bg); color:var(--blue); box-shadow:inset 2px 0 var(--blue); }
+  :global(:host([compact])) nav { grid-column:1 / -1; grid-row:3; justify-content:center; }
+  :global(:host([compact])) nav button { border:0; border-radius:0; background:var(--panel); }
+  :global(:host([compact])) nav .play { background:var(--ink); color:var(--page); }
+  .timeline { display:flex; align-items:center; gap:12px; border-top:1px solid var(--line); color:var(--text-muted); font:10px ui-monospace,monospace; text-transform:uppercase; }
+  .timeline input { flex:1; min-width:0; accent-color:var(--signal); }
+  .timeline output { white-space:nowrap; }
+  :global(:host([compact])) .timeline { grid-column:1 / -1; grid-row:4; }
+  @media(min-width:701px) and (min-height:401px) {
+    :global(:host([compact])) .viewer.annotated { grid-template-rows:34px minmax(0,1fr) 20px 50px 22px 40px 32px; }
+    :global(:host([compact])) .annotated .board-area { grid-row:1 / 6; }
+    :global(:host([compact])) .annotated .graph-header { display:flex; grid-column:2; grid-row:3; margin:0; }
+    :global(:host([compact])) .annotated .graph { display:block; grid-column:2; grid-row:4; height:auto; margin:0 6px; }
+    :global(:host([compact])) .annotated .annotations { display:flex; grid-column:2; grid-row:5; margin:0; }
+    :global(:host([compact])) .annotated nav { grid-row:6; }
+    :global(:host([compact])) .annotated .timeline { grid-row:7; }
+  }
+  @media(max-width:700px) and (min-height:401px) {
+    :global(:host([compact])) .viewer { grid-template-columns:1fr; grid-template-rows:minmax(0,1fr) 26px 106px 44px 44px; gap:4px; }
+    :global(:host([compact])) .board-area { grid-column:1; grid-row:1; }
+    :global(:host([compact])) header { grid-column:1; grid-row:2; }
+    :global(:host([compact])) .move-list { grid-column:1; grid-row:3; }
+    :global(:host([compact])) .move-list :global(.moves) { grid-auto-rows:32px; }
+    :global(:host([compact])) nav { grid-row:4; }
+    :global(:host([compact])) nav button { min-height:44px; min-width:44px; }
+    :global(:host([compact])) .timeline input { height:44px; }
+    :global(:host([compact])) .timeline { grid-row:5; }
+  }
+  @media(max-height:400px) {
+    :global(:host([compact])) .viewer { grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); grid-template-rows:20px minmax(0,1fr) 27px 20px; gap:0 10px; }
+    :global(:host([compact])) .board-area { grid-column:1; grid-row:1 / 3; }
+    :global(:host([compact])) header { grid-column:2; grid-row:1; font-size:10px; }
+    :global(:host([compact])) .move-list { grid-column:2; grid-row:2; }
+    :global(:host([compact])) .move-list :global(.moves) { grid-auto-rows:25px; }
+    :global(:host([compact])) .move-list :global(button) { min-height:24px; padding:0 4px; font-size:11px; }
+    :global(:host([compact])) nav { grid-row:3; }
+    :global(:host([compact])) nav button { min-height:24px; }
+    :global(:host([compact])) .timeline { grid-row:4; }
+  }
   @media(prefers-reduced-motion:reduce) { :global(*) { animation:none!important; transition:none!important; } }
 </style>

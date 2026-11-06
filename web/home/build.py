@@ -38,7 +38,7 @@ def page(engine=False, payload='', runtime=''):
     embedded = ('<script id="ngn-wasm" type="application/octet-stream">' + payload + '</script><script>' + runtime + '</script>') if engine else ''
     return f'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NGN {'analysis' if engine else 'games'}</title><link rel="icon" href="data:,"><style>{style}</style></head>
-<body><main><nav aria-label="Game"><label for="game">NGN</label><select id="game" aria-label="Game"><option value="black-marlin">Black Marlin 9.0</option><option value="berserk">Berserk 12</option></select>{link}</nav><rungine-viewer compact></rungine-viewer>{engine_panel}</main>
+<body><main class="{'analysis' if engine else 'replay'}"><nav aria-label="Game"><label for="game">NGN</label><select id="game" aria-label="Game"><option value="black-marlin">Black Marlin 9.0</option><option value="berserk">Berserk 12</option></select>{link}</nav><div class="identity"><span>{'ANALYSIS' if engine else 'REPLAY'} / NGN</span><h1>NGN <em>×</em> <span id="rival">Black Marlin 9.0</span></h1></div><rungine-viewer compact></rungine-viewer>{engine_panel}</main>
 <script>{bundle}</script><script>const games={data};{app}</script>{embedded}</body></html>\n'''
 
 index = page()
