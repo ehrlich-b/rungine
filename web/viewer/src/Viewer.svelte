@@ -208,7 +208,7 @@
     :global(:host([compact])) .annotated .timeline { grid-row:7; }
   }
   @media(max-width:700px) and (min-height:401px) {
-    :global(:host([compact])) .viewer { grid-template-columns:1fr; grid-template-rows:minmax(0,1fr) 26px 106px 44px 44px; gap:4px; }
+    :global(:host([compact])) .viewer { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) 26px 106px 44px 44px; gap:4px; }
     :global(:host([compact])) .board-area { grid-column:1; grid-row:1; }
     :global(:host([compact])) header { grid-column:1; grid-row:2; }
     :global(:host([compact])) .move-list { grid-column:1; grid-row:3; }
