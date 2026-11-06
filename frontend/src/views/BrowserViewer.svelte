@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Chess } from 'chess.js';
   import Board from '../components/Board.svelte';
+  import { loadGamePgn } from '../lib/pgn';
   let pgn = $state('');
   let moves = $state<string[]>([]);
   let ply = $state(0);
@@ -10,7 +11,7 @@
   function load() {
     try {
       const chess = new Chess();
-      try { chess.loadPgn(pgn); } catch { chess.loadPgn(pgn.replace(/^\[[^\n]*\]\r?\n/gm, '')); }
+      loadGamePgn(chess, pgn);
       moves = chess.history(); root = chess.getHeaders().FEN || new Chess().fen(); ply = 0; error = '';
     } catch { error = 'Could not read this PGN.'; }
   }
