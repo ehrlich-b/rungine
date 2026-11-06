@@ -191,6 +191,11 @@ test('fragments: quoted and backslash names replay in the shipping viewer with s
     await expect(viewer.locator('[role="alert"]')).toHaveCount(0);
     await viewer.getByRole('button',{name:'Last move',exact:true}).click();
     await expect(viewer.locator('.viewer')).toHaveAttribute('data-fen',parsed[i].fen);
+    if (i < games.length) {
+      const elapsed = parsed[i].comments.find((comment: { fen: string }) => comment.fen === parsed[i].fen)?.comment.match(/\[%emt\s+([^\]]+)\]/)?.[1];
+      expect(elapsed).toBeTruthy();
+      await expect(viewer.locator('[data-emt]')).toHaveText(elapsed!);
+    }
   }
   expect(parsed[2].fen).toBe(setupGame.fen()); expect(parsed[2].headers.SetUp).toBe('1');
   await expect(viewer.getByLabel('Evaluation',{exact:true})).toBeVisible();

@@ -26,7 +26,7 @@ export function parseGame(pgn: string) {
   history.forEach((move, i) => {
     const comment = comments.get(move.after) ?? '';
     const clock = comment.match(/\[%clk\s+(\d+:\d{2}:\d{2}(?:\.\d+)?)\]/)?.[1] ?? null;
-    const elapsed = comment.match(/\[%emt\s+(\d+:\d{2}:\d{2}(?:\.\d+)?)\]/)?.[1] ?? null;
+    const elapsed = comment.match(/\[%emt\s+(\d+:\d{2}:\d{2}(?:\.\d+)?|\d+(?:\.\d+)?)\]/)?.[1] ?? null;
     clocks.push({ ...clocks[i], [move.color]: clock });
     times.push(elapsed);
   });
