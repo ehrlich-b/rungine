@@ -15,3 +15,7 @@ frontend/public/engine/wasm_exec.js
 
 # Bytecode from validation utilities.
 __pycache__/
+
+# Generated browser engine and home page assets.
+frontend/public/engine/chess-rules.js
+web/home/dist/

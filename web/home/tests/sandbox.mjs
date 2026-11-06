@@ -167,7 +167,7 @@ try {
     await waitLine(frame,fen);
     const dimensions=await bounds(frame,width,height);
     assert.equal(dimensions.color,theme==='dark'?'rgb(24, 37, 33)':'rgb(255, 253, 248)');
-    let file=`analyze-${width}-${theme}.png`;
+    let file=`frame-${width}-${theme}.png`;
     await page.screenshot({path:resolve(output,file)});report.screenshots.push(file);
     await frame.locator('#analyze').click();
     for(const count of [0,1,8,24,25]) {
