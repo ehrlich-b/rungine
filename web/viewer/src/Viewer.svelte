@@ -107,7 +107,7 @@
       </div>
     {/if}
     {#if hasEval}
-      <div class="graph-header"><span>Evaluation</span>{#if score}<strong data-eval>{scoreLabel(score)}</strong>{/if}</div>
+      <div class="graph-header"><span>Evaluation</span>{#if game.scores[ply]}<strong data-eval>{scoreLabel(game.scores[ply]!)}</strong>{/if}</div>
       <div class="graph" aria-label="Evaluation graph">
         <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
           <line x1="0" x2="1000" y1="50" y2="50" />
@@ -164,7 +164,7 @@
   :global(:host([compact])) .viewer { display:grid; grid-template-columns:minmax(80px, min(48vw, 640px)) minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto; gap:4px 10px; height:100%; padding:6px; overflow:hidden; }
   :global(:host([compact])) header { grid-column:1 / -1; font-size:13px; line-height:20px; }
   :global(:host([compact])) header div { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  :global(:host([compact])) .meta { display:none; }
+  :global(:host([compact])) .meta, :global(:host([compact])) .annotations, :global(:host([compact])) .graph-header, :global(:host([compact])) .graph { display:none; }
   :global(:host([compact])) .board-area { grid-column:1; min-width:0; min-height:0; height:100%; display:grid; align-items:center; }
   :global(:host([compact])) .board-row { gap:4px; }
   :global(:host([compact])) .move-list { grid-column:2; grid-row:2; min-height:0; overflow:hidden; border:0; }
