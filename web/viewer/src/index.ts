@@ -1,11 +1,18 @@
 import { mount, unmount } from 'svelte';
 import { writable } from 'svelte/store';
 import Viewer from './Viewer.svelte';
+import type { EngineLine } from '../../../frontend/src/lib/engineInfo';
 
 /** A standalone, storage-free PGN viewer. URL fetches use ordinary browser CORS. */
 class RungineViewer extends HTMLElement {
   static observedAttributes = ['pgn', 'src'];
   private source = writable({ pgn: '', src: '' });
+  private seek = writable({ ply: 0 });
+  private line = writable<(EngineLine & { fen: string }) | null>(null);
+  /** Seek the loaded game's mainline without reloading its PGN. */
+  set ply(ply: number) { this.seek.set({ ply }); }
+  /** A line is visible only while its FEN equals the shown position. */
+  set analysis(line: (EngineLine & { fen: string }) | null) { this.line.set(line); }
   private app: ReturnType<typeof mount> | undefined;
   private inline = '';
   private value: string | undefined;
@@ -16,7 +23,7 @@ class RungineViewer extends HTMLElement {
     const inline = this.querySelector('script[type="application/x-chess-pgn"], template');
     this.inline = (inline instanceof HTMLTemplateElement ? inline.content.textContent : inline?.textContent) ?? this.textContent ?? '';
     this.update();
-    if (!this.app) this.app = mount(Viewer, { target: this.shadowRoot!, props: { source: this.source, host: this } });
+    if (!this.app) this.app = mount(Viewer, { target: this.shadowRoot!, props: { source: this.source, host: this, seek: this.seek, line: this.line } });
   }
   disconnectedCallback() { if (this.app) { unmount(this.app); this.app = undefined; } }
   attributeChangedCallback() { this.update(); }

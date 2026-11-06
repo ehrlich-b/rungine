@@ -1,18 +1,5 @@
-import { Chess } from 'chess.js';
-
-export type EngineLine = { depth: number; cp: number | null; mate: number | null; pv: string[]; san: string[] };
-export function parseInfo(line: string, fen: string): EngineLine | null {
-  const score = line.match(/\bscore (cp|mate) (-?\d+)/);
-  const pv = line.match(/\bpv (.+)/)?.[1].trim().split(/\s+/) ?? [];
-  if (!score || !pv.length) return null;
-  const game = new Chess(fen), san: string[] = [];
-  for (const uci of pv) {
-    try { san.push(game.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] }).san); }
-    catch { return null; }
-  }
-  const value = Number(score[2]) * (fen.split(/\s+/)[1] === 'b' ? -1 : 1);
-  return { depth: Number(line.match(/\bdepth (\d+)/)?.[1] ?? 0), cp: score[1] === 'cp' ? value : null, mate: score[1] === 'mate' ? value : null, pv, san };
-}
+import { parseInfo, type EngineLine } from './engineInfo';
+export { parseInfo, type EngineLine } from './engineInfo';
 
 /** One search session per shown position. The supervisor acknowledges stop
  * only after terminating its compute worker, including during WASM loading. */
