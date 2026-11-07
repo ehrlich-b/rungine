@@ -225,6 +225,45 @@ try {
       }
     }
   }
+  if (!ngn) {
+    // Compact embeds also work without the home page's optional color tokens.
+    await page.goto('about:blank');
+    await page.setContent('<style>body{margin:0;background:#101115;color:#000}rungine-viewer{height:100vh}button{color:red;background:red}</style><rungine-viewer compact pgn="1. e4 e5 *"></rungine-viewer>');
+    await page.addScriptTag({ content: await readFile('web/viewer/rungine-viewer.js', 'utf8') });
+    const compact = page.locator('rungine-viewer');
+    await compact.locator('.square').first().waitFor();
+    await compact.getByRole('button', { name: 'Next move', exact: true }).click();
+    report.compactThemes = [];
+    for (const scheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme: scheme });
+      for (const [width, height] of [[1440, 900], [390, 844]]) {
+        await page.setViewportSize({ width, height });
+        const styles = await compact.evaluate(el => {
+          const style = selector => getComputedStyle(el.shadowRoot.querySelector(selector));
+          return {
+            homePageToken: getComputedStyle(el).getPropertyValue('--page'),
+            text: style('.viewer').color, background: style('.viewer').backgroundColor,
+            panel: style('.board-area').backgroundColor, muted: style('.timeline').color,
+            playText: style('.play').color, playBackground: style('.play').backgroundColor,
+            selectedText: style('.current').color, selectedBackground: style('.current').backgroundColor,
+            resultText: style('.result').color, resultBackground: style('.result').backgroundColor,
+            accent: style('header').borderTopColor, slider: style('input').accentColor,
+          };
+        });
+        const palette = scheme === 'dark'
+          ? { text: 'rgb(232, 238, 227)', background: 'rgb(24, 37, 33)', panel: 'rgb(36, 55, 47)', muted: 'rgb(164, 181, 170)', accent: 'rgb(155, 212, 174)' }
+          : { text: 'rgb(32, 46, 44)', background: 'rgb(255, 253, 248)', panel: 'rgb(238, 234, 225)', muted: 'rgb(98, 114, 108)', accent: 'rgb(23, 107, 81)' };
+        assert.deepEqual(styles, {
+          homePageToken: '', ...palette,
+          playText: palette.background, playBackground: palette.text,
+          selectedText: palette.accent, selectedBackground: palette.panel,
+          resultText: palette.background, resultBackground: palette.accent, slider: palette.accent,
+        }, `standalone compact ${width} ${scheme}`);
+        assert.equal(await compact.locator('[data-ply]').getAttribute('data-ply'), '1');
+        report.compactThemes.push({ scheme, width, height, ...styles });
+      }
+    }
+  }
   assert.deepEqual(report.errors, []);
   assert.deepEqual(report.externalRequests, []);
   assert.deepEqual(report.dialogs, []);

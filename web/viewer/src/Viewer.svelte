@@ -137,7 +137,7 @@
 
 <style>
   :global(:host) { display:block; min-width:0; color-scheme:light dark; }
-  .viewer { --surface-1:#fffdf8; --surface-2:#eeeae1; --text-primary:#202e2c; --text-muted:#62726c; --border:#d6dcd2; --border-strong:#a6b5a9; --accent:#176b51; --radius-sm:4px; color:var(--text-primary); background:var(--surface-1); border:1px solid var(--border); border-radius:12px; padding:16px; font:14px/1.5 system-ui,sans-serif; box-sizing:border-box; }
+  .viewer { --viewer-surface-1:#fffdf8; --surface-1:var(--viewer-surface-1); --viewer-surface-2:#eeeae1; --surface-2:var(--viewer-surface-2); --viewer-text-primary:#202e2c; --text-primary:var(--viewer-text-primary); --viewer-text-muted:#62726c; --text-muted:var(--viewer-text-muted); --viewer-border:#d6dcd2; --border:var(--viewer-border); --viewer-border-strong:#a6b5a9; --border-strong:var(--viewer-border-strong); --viewer-accent:#176b51; --accent:var(--viewer-accent); --radius-sm:4px; color:var(--text-primary); background:var(--surface-1); border:1px solid var(--border); border-radius:12px; padding:16px; font:14px/1.5 system-ui,sans-serif; box-sizing:border-box; }
   .viewer:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
   header { display:flex; gap:12px; align-items:start; justify-content:space-between; font-size:16px; line-height:1.4; }
   header div { min-width:0; overflow-wrap:anywhere; }
@@ -179,23 +179,23 @@
     :global(:host([compact])) .board-area { grid-row:1 / 3; }
     :global(:host([compact])) .result { padding:1px 4px; font-size:11px; }
   }
-  @media(prefers-color-scheme:dark) { .viewer { --surface-1:#182521; --surface-2:#24372f; --text-primary:#e8eee3; --text-muted:#a4b5aa; --border:#374c41; --border-strong:#577361; --accent:#9bd4ae; } }
+  @media(prefers-color-scheme:dark) { .viewer { --viewer-surface-1:#182521; --viewer-surface-2:#24372f; --viewer-text-primary:#e8eee3; --viewer-text-muted:#a4b5aa; --viewer-border:#374c41; --viewer-border-strong:#577361; --viewer-accent:#9bd4ae; } }
   @media(max-width:420px) { .viewer { padding:12px; } header { font-size:14px; } }
-  /* The compact home composition leaves the standalone viewer defaults intact. */
-  :global(:host([compact])) .viewer { --surface-1:var(--page); --surface-2:var(--panel); --text-primary:var(--ink); --text-muted:var(--muted); --border:var(--line); --border-strong:var(--line); --accent:var(--blue); --radius-sm:0px; --board-light:var(--board-light-home); --board-dark:var(--board-dark-home); --board-highlight:rgba(76,106,255,.32); background:transparent; border:0; border-radius:0; padding:0; grid-template-columns:minmax(0,1.5fr) minmax(200px,1fr); grid-template-rows:34px minmax(0,1fr) 40px 32px; gap:0 24px; }
-  :global(:host([compact])) .board-area { grid-column:1; grid-row:1 / 3; justify-items:center; background:var(--panel); border-block:1px solid var(--line); }
-  :global(:host([compact])) header { grid-column:2; grid-row:1; align-items:center; border-top:2px solid var(--blue); }
-  :global(:host([compact])) .result { background:var(--signal); color:var(--page); border-radius:0; }
+  /* Home colors are optional; standalone compact embeds keep the system palette. */
+  :global(:host([compact])) .viewer { --surface-1:var(--page,var(--viewer-surface-1)); --surface-2:var(--panel,var(--viewer-surface-2)); --text-primary:var(--ink,var(--viewer-text-primary)); --text-muted:var(--muted,var(--viewer-text-muted)); --border:var(--line,var(--viewer-border)); --border-strong:var(--line,var(--viewer-border-strong)); --accent:var(--blue,var(--viewer-accent)); --radius-sm:0px; --board-light:var(--board-light-home,#e6dfcf); --board-dark:var(--board-dark-home,#77908a); --board-highlight:rgba(76,106,255,.32); background:var(--surface-1); border:0; border-radius:0; padding:0; grid-template-columns:minmax(0,1.5fr) minmax(200px,1fr); grid-template-rows:34px minmax(0,1fr) 40px 32px; gap:0 24px; }
+  :global(:host([compact])) .board-area { grid-column:1; grid-row:1 / 3; justify-items:center; background:var(--surface-2); border-block:1px solid var(--border); }
+  :global(:host([compact])) header { grid-column:2; grid-row:1; align-items:center; border-top:2px solid var(--accent); }
+  :global(:host([compact])) .result { background:var(--signal,var(--accent)); color:var(--surface-1); border-radius:0; }
   :global(:host([compact])) .move-list { grid-column:2; grid-row:2; }
   :global(:host([compact])) .move-list :global(.moves) { display:grid; grid-template-columns:1fr 1fr; grid-auto-rows:36px; align-content:start; gap:0; padding:0; }
-  :global(:host([compact])) .move-list :global(button) { text-align:left; border-radius:0; border-bottom:1px solid var(--line); margin:0; padding:0 10px; font:13px ui-monospace,monospace; }
+  :global(:host([compact])) .move-list :global(button) { text-align:left; border-radius:0; border-bottom:1px solid var(--border); margin:0; padding:0 10px; font:13px ui-monospace,monospace; }
   :global(:host([compact])) .move-list :global(button.more) { grid-column:1 / -1; }
-  :global(:host([compact])) .move-list :global(button.current) { background:var(--blue-bg); color:var(--blue); box-shadow:inset 2px 0 var(--blue); }
+  :global(:host([compact])) .move-list :global(button.current) { background:var(--blue-bg,var(--surface-2)); color:var(--accent); box-shadow:inset 2px 0 var(--accent); }
   :global(:host([compact])) nav { grid-column:1 / -1; grid-row:3; justify-content:center; }
-  :global(:host([compact])) nav button { border:0; border-radius:0; background:var(--panel); }
-  :global(:host([compact])) nav .play { background:var(--ink); color:var(--page); }
-  .timeline { display:flex; align-items:center; gap:12px; border-top:1px solid var(--line); color:var(--text-muted); font:10px ui-monospace,monospace; text-transform:uppercase; }
-  .timeline input { flex:1; min-width:0; accent-color:var(--signal); }
+  :global(:host([compact])) nav button { border:0; border-radius:0; background:var(--surface-2); }
+  :global(:host([compact])) nav .play { background:var(--text-primary); color:var(--surface-1); }
+  .timeline { display:flex; align-items:center; gap:12px; border-top:1px solid var(--border); color:var(--text-muted); font:10px ui-monospace,monospace; text-transform:uppercase; }
+  .timeline input { flex:1; min-width:0; accent-color:var(--signal,var(--accent)); }
   .timeline output { white-space:nowrap; }
   :global(:host([compact])) .timeline { grid-column:1 / -1; grid-row:4; }
   @media(min-width:701px) and (min-height:401px) {
