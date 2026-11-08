@@ -4,7 +4,8 @@ const server=createServer((q,r)=>{if(q.url==='/clip'){r.setHeader('Content-Type'
 try{
  for(const name of['clip-before.webm','clip.webm']){
   bytes=await readFile(resolve(out,name));const page=await b.newPage();await page.goto(`http://127.0.0.1:${server.address().port}`);
-  const meta=await page.evaluate(async()=>{const v=document.querySelector('video');await new Promise(r=>{if(v.readyState>=2)r();else v.onloadeddata=r});v.currentTime=999;await new Promise(r=>v.onseeked=r);return{width:v.videoWidth,height:v.videoHeight,duration:v.duration}});
+  await page.waitForFunction(()=>{const v=document.querySelector('video');return v.readyState>=2&&Number.isFinite(v.duration)},{},{timeout:15000});
+  const meta=await page.evaluate(()=>{const v=document.querySelector('video');return{width:v.videoWidth,height:v.videoHeight,duration:v.duration}});
   assert.equal(meta.width,1440);assert.equal(meta.height,900);assert(meta.duration>=15&&meta.duration<=25);
   report.clips.push({path:name,...meta,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')});await page.close();
  }
