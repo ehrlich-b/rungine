@@ -9,6 +9,6 @@ try{
   report.clips.push({path:name,...meta,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')});await page.close();
  }
  for(const name of['desktop-dark.png','phone-light.png','short-dark.png']){const raw=await readFile(resolve(out,name));assert.equal(raw.subarray(1,4).toString(),'PNG');report.stills.push({path:name,bytes:raw.length,sha256:createHash('sha256').update(raw).digest('hex')})}
- assert.notEqual(report.clips[0].sha256,report.clips[1].sha256);assert((await readFile('../REVIEW.md','utf8')).includes('Fixed once'));
+ assert.notEqual(report.clips[0].sha256,report.clips[1].sha256);assert((await readFile('../evidence/motion/visual-review.md','utf8')).includes('Fixed once'));
  await writeFile(resolve(out,'media.json'),JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report,null,2));
 }finally{await b.close();await new Promise(r=>server.close(r))}

@@ -38,28 +38,32 @@
   $effect(() => {
     if (live) { const result = live.mate !== null ? {cp:null,mate:live.mate,mateWinner:null} : {cp:live.cp ?? 0,mate:null,mateWinner:null}; untrack(() => { engineScores[ply] = result; }); }
   });
+  let previewAvailable = $derived(!!live && $preview);
+  let ghost = $state<{piece:string;from:string;to:string;key:string;root:string;before:string} | null>(null);
+  let boardFen = $derived(previewAvailable && ghost?.root === fen ? ghost.before : fen);
   let checkSquare = $derived.by(() => {
-    if (!fen) return null;
-    const chess = new Chess(fen);
+    if (!boardFen) return null;
+    const chess = new Chess(boardFen);
     return chess.isCheck() ? chess.board().flat().find(p => p?.type === 'k' && p.color === chess.turn())?.square ?? null : null;
   });
-  let previewAvailable = $derived(!!live && $preview);
-  let ghost = $state<{piece:string;from:string;to:string;key:string} | null>(null);
   $effect(() => {
     // Deeper results for the same root do not restart the preview. Every cycle
-    // reads the newest legal PV; a root change immediately cancels its timer.
+    // takes the newest PV at its start so all moves share a legal prefix.
+    // A root change immediately cancels the timer and restores the game board.
     const root = fen, available = previewAvailable;
     ghost = null;
     if (!available || !root || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    let step = 0, preview = new Chess(root);
+    let step = 0, preview = new Chess(root), moves: string[] = [];
     const advance = () => {
-      const moves = untrack(() => live?.pv ?? []);
-      if (!moves.length) return;
-      if (step >= Math.min(6,moves.length)) { step=0; preview = new Chess(root); }
+      if (step >= Math.min(6,moves.length)) {
+        step=0; preview = new Chess(root);
+        moves = untrack(() => [...(live?.pv ?? [])]);
+      }
+      if (!moves.length) { ghost=null; return; }
       try {
-        const uci=moves[step];
+        const uci=moves[step], before=preview.fen();
         const move=preview.move({from:uci.slice(0,2),to:uci.slice(2,4),promotion:uci[4]});
-        ghost={piece:move.color === 'w' ? move.piece.toUpperCase() : move.piece,from:move.from,to:move.to,key:root+step+uci}; step++;
+        ghost={piece:move.color === 'w' ? move.piece.toUpperCase() : move.piece,from:move.from,to:move.to,key:root+step+uci,root,before}; step++;
       } catch { step=0; preview=new Chess(root); ghost=null; }
     };
     advance(); const timer=setInterval(advance,850);
@@ -132,7 +136,7 @@
     <div class="board-area" bind:clientWidth={width} bind:clientHeight={height}>
       <div class="board-row">
         {#if hasEval}<div class="evaluation" aria-label="Evaluation" title="White's advantage"><EvalBar cp={score?.cp ?? null} mate={score?.mate ?? null} mateWinner={score?.mateWinner ?? null} /></div>{/if}
-        <Board {fen} {motionFrom} animateMove={!!motionFrom} {checkSquare} {ghost} lastMove={ply ? tab.nodes[String(ply)].uci : null} size={Math.max(compact ? 4 : 12, Math.min(compact ? 80 : 44, (width - (hasEval ? (compact ? 12 : 32) : 0) - 20) / 8, compact ? (height - 2) / 8 : 80))} />
+        <Board fen={boardFen} motionFrom={ghost ? '' : motionFrom} animateMove={!ghost && !!motionFrom} {checkSquare} {ghost} lastMove={ply ? tab.nodes[String(ply)].uci : null} size={Math.max(compact ? 4 : 12, Math.min(compact ? 80 : 44, (width - (hasEval ? (compact ? 12 : 32) : 0) - 20) / 8, compact ? (height - 2) / 8 : 80))} />
       </div>
     </div>
     {#if clock?.w || clock?.b || elapsed}
