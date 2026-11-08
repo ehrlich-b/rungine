@@ -1,7 +1,7 @@
 import { parseInfo, type EngineLine } from '../../../frontend/src/lib/engineInfo';
 
 declare const ngnWorkerSource: string;
-type Viewer = HTMLElement & { analysis: (EngineLine & { fen: string }) | null };
+type Viewer = HTMLElement & { previewing:boolean; analysis: (EngineLine & { fen: string }) | null };
 const viewer = document.querySelector<Viewer>('rungine-viewer')!;
 const button = document.querySelector<HTMLButtonElement>('#analyze')!;
 const score = document.querySelector<HTMLElement>('#score')!;
@@ -14,6 +14,22 @@ let worker: Worker | undefined;
 let generation = 0, active = true, visibleMoves = 8;
 let fen = viewer.shadowRoot?.querySelector<HTMLElement>('[data-fen]')?.dataset.fen || '';
 let line: EngineLine | null = null;
+let scoreFrame = 0, shownCp = 0, shownDepth = 0;
+function easeMetrics(result: EngineLine) {
+  cancelAnimationFrame(scoreFrame);
+  const start=performance.now(), fromCp=shownCp, fromDepth=shownDepth, job=generation;
+  const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const draw=(now:number) => {
+    if(job!==generation || !line) return;
+    const t=reduced?1:Math.min(1,(now-start)/260), eased=1-Math.pow(1-t,3);
+    shownCp=fromCp+((result.cp??0)-fromCp)*eased;
+    shownDepth=fromDepth+(result.depth-fromDepth)*eased;
+    score.textContent=result.mate!==null?`${result.mate<0?'−':''}M${Math.abs(result.mate)}`:`${shownCp>=0?'+':'−'}${(Math.abs(shownCp)/100).toFixed(2)}`;
+    status.textContent=`Depth ${Math.round(shownDepth)}`;
+    if(t<1) scoreFrame=requestAnimationFrame(draw);
+  };
+  scoreFrame=requestAnimationFrame(draw);
+}
 
 function module() {
   // Compile once; a stopped synchronous search loses its worker, not this
@@ -26,6 +42,7 @@ function module() {
   })().catch(error => { modulePromise = undefined; throw error; });
 }
 function clear() {
+  cancelAnimationFrame(scoreFrame); shownCp=0; shownDepth=0;
   line = null; visibleMoves = 8; viewer.analysis = null;
   score.textContent = '—'; pv.replaceChildren(); delete panel.dataset.fen;
 }
@@ -37,8 +54,7 @@ function render() {
   if (!line) return;
   viewer.analysis = {...line, fen};
   panel.dataset.fen = fen;
-  score.textContent = line.mate !== null ? `${line.mate < 0 ? '−' : ''}M${Math.abs(line.mate)}` : `${line.cp! >= 0 ? '+' : '−'}${(Math.abs(line.cp!) / 100).toFixed(2)}`;
-  status.textContent = `Depth ${line.depth}`;
+  easeMetrics(line);
   pv.replaceChildren();
   const moves = document.createElement('span');
   moves.textContent = line.san.slice(0, visibleMoves).join(' ');
@@ -92,12 +108,16 @@ viewer.addEventListener('rungine-position', ((event: CustomEvent<{fen:string}>) 
   else status.textContent = 'Ready';
 }) as EventListener);
 button.onclick = () => {
-  active = !active;
+  active = !active; viewer.previewing=active;
   button.setAttribute('aria-pressed',String(active));
   button.textContent = active ? 'Stop' : 'Analyze';
   if (active) void search();
-  else { cancel(); clear(); status.textContent = 'Stopped'; }
+  else { cancel(); status.textContent = 'Stopped'; }
 };
+pv.onpointerenter=()=>{viewer.previewing=true;};
+pv.onpointerleave=()=>{viewer.previewing=active;};
+pv.onfocusin=()=>{viewer.previewing=true;};
+pv.onfocusout=()=>{viewer.previewing=active;};
 addEventListener('pagehide', () => { active = false; cancel(); URL.revokeObjectURL(workerURL); });
 
 // Opening Analyze is the user action that starts the shown position.

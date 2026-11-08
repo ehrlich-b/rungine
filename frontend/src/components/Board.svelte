@@ -10,6 +10,10 @@
 
   type Props = {
     fen?: string;
+    /** Previous adjacent position; absent on a seek across multiple moves. */
+    motionFrom?: string;
+    animateMove?: boolean;
+    ghost?: {piece:string;from:string;to:string;key:string} | null;
     flipped?: boolean;
     showCoords?: boolean;
     /** Last move in UCI notation, e.g. "e2e4". Highlights from + to squares. */
@@ -29,6 +33,9 @@
 
   let {
     fen = STARTING_FEN,
+    motionFrom = '',
+    animateMove = true,
+    ghost = null,
     flipped = false,
     showCoords = true,
     lastMove = null,
@@ -177,49 +184,63 @@
   let arrowStroke = $derived(Math.max(3, size * 0.12));
   let arrowHead = $derived(arrowStroke * 2.6);
 
-  type SlideOffset = { dx: number; dy: number } | null;
-
-  /** Returns the (src - dest) pixel offset for the destination square of
-   * lastMove, or null otherwise. Pieces on other squares get null and are
-   * not animated. Recomputes when flipped so the offset matches render. */
+  type SlideOffset = { dx: number; dy: number; key:string } | null;
+  let motion = $derived.by(() => {
+    const offsets = new Map<string,SlideOffset>();
+    const captures: {square:string;piece:string}[] = [];
+    if (!motionFrom || !position || !animateMove) return {offsets,captures};
+    const before = safeParse(motionFrom);
+    if (!before) return {offsets,captures};
+    const removed: {square:string;piece:string}[] = [], added: {square:string;piece:string}[] = [];
+    for (let r=0;r<8;r++) for(let f=0;f<8;f++) {
+      const a=before.board[r][f], b=position.board[r][f], square=coordsToSquare(f,r);
+      if(a !== b) { if(a) removed.push({square,piece:a}); if(b) added.push({square,piece:b}); }
+    }
+    for(const target of added) {
+      let index=removed.findIndex(p=>p.piece === target.piece);
+      // Promotion retains the moving pawn's origin in either direction.
+      if(index<0) index=removed.findIndex(p=>p.piece.toUpperCase()==='P' && (p.piece===p.piece.toUpperCase())===(target.piece===target.piece.toUpperCase()));
+      if(index<0) continue;
+      const origin=removed.splice(index,1)[0], a=squareCenter(origin.square)!, b=squareCenter(target.square)!;
+      offsets.set(target.square,{dx:a.x-b.x,dy:a.y-b.y,key:fen});
+    }
+    captures.push(...removed);
+    return {offsets,captures};
+  });
   function moveOffset(sq: string): SlideOffset {
-    if (!lastMove || lastMove.length < 4) return null;
-    const dest = lastMove.slice(2, 4);
-    if (sq !== dest) return null;
-    const src = lastMove.slice(0, 2);
-    const a = squareCenter(src);
-    const b = squareCenter(dest);
-    if (!a || !b) return null;
-    return { dx: a.x - b.x, dy: a.y - b.y };
+    if (!animateMove) return null;
+    if (motionFrom) return motion.offsets.get(sq) ?? null;
+    if (!lastMove || sq !== lastMove.slice(2,4)) return null;
+    const a=squareCenter(lastMove.slice(0,2)), b=squareCenter(sq);
+    return a && b ? {dx:a.x-b.x,dy:a.y-b.y,key:fen} : null;
+  }
+  function slideIn(node:HTMLElement, offset:SlideOffset) {
+    let animation:Animation | undefined, current='';
+    const play=(off:SlideOffset) => {
+      animation?.cancel();
+      node.style.zIndex=off?'3':'';
+      if (!off || off.key===current || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      current=off.key;
+      animation=node.animate([{transform:`translate(${off.dx}px,${off.dy}px)`},{transform:'translate(0,0)'}],{duration:240,easing:'cubic-bezier(.2,.7,.2,1)'});
+    };
+    play(offset);
+    return {update:play,destroy:()=>animation?.cancel()};
+  }
+  function vanish(node:HTMLElement) {
+    if(window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const animation=node.animate([{opacity:.8,transform:'scale(1)'},{opacity:0,transform:'scale(.55)'}],{duration:190,fill:'forwards',easing:'ease-out'});
+    return {destroy:()=>animation.cancel()};
+  }
+  function ghostGlide(node:HTMLElement, value:typeof ghost) {
+    let animation:Animation | undefined;
+    const play=(next:typeof ghost)=>{
+      animation?.cancel(); if(!next || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      const a=squareCenter(next.from)!, b=squareCenter(next.to)!;
+      animation=node.animate([{transform:`translate(${a.x-size/2}px,${a.y-size/2}px)`,opacity:0},{opacity:.6,offset:.18},{transform:`translate(${b.x-size/2}px,${b.y-size/2}px)`,opacity:.55,offset:.75},{transform:`translate(${b.x-size/2}px,${b.y-size/2}px)`,opacity:0}],{duration:800,fill:'forwards',easing:'ease-in-out'});
+    };
+    play(value); return {update:play,destroy:()=>animation?.cancel()};
   }
 
-  /** Animates a piece span sliding from `offset` to (0,0) over 150ms.
-   * Plays on mount when offset is set (a piece arriving at the move's
-   * destination) and on update when the offset changes (e.g. captures
-   * where the same square gets a new piece). */
-  function slideIn(node: HTMLElement, offset: SlideOffset) {
-    let current: SlideOffset = offset;
-    const play = (off: SlideOffset) => {
-      if (!off || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-      node.animate(
-        [
-          { transform: `translate(${off.dx}px, ${off.dy}px)` },
-          { transform: 'translate(0, 0)' },
-        ],
-        { duration: 150, easing: 'ease-out' },
-      );
-    };
-    play(current);
-    return {
-      update(newOffset: SlideOffset) {
-        const changed =
-          newOffset &&
-          (!current || current.dx !== newOffset.dx || current.dy !== newOffset.dy);
-        if (changed) play(newOffset);
-        current = newOffset;
-      },
-    };
-  }
 </script>
 
 {#if parseError}
@@ -283,6 +304,11 @@
           </button>
         {/each}
       {/each}
+      {#each motion.captures as captured (fen+captured.square)}
+        {@const center = squareCenter(captured.square)!}
+        <span class="capture piece" style:left={`${center.x-size*.45}px`} style:top={`${center.y-size*.45}px`} aria-hidden="true" use:vanish><Piece piece={captured.piece}/></span>
+      {/each}
+      {#if ghost}<span class="ghost piece" data-ghost={ghost.key} aria-hidden="true" use:ghostGlide={ghost}><Piece piece={ghost.piece}/></span>{/if}
       {#if arrowGeom.length > 0}
         <svg
           class="arrows"
@@ -441,6 +467,11 @@
     pointer-events: none;
   }
 
+  .capture,.ghost { position:absolute; pointer-events:none; z-index:4; }
+  .ghost { top:0;left:0;width:var(--size);height:var(--size);opacity:0;filter:drop-shadow(0 0 6px var(--accent)); }
+  .square.check::after { animation:check-pulse 360ms ease-out; }
+  @keyframes check-pulse { from{opacity:.2;transform:scale(.5)} 60%{opacity:1} to{opacity:1;transform:scale(1)} }
+  @media(prefers-reduced-motion:reduce) { .square.check::after{animation:none}.capture,.ghost{display:none} }
   .piece.draggable {
     pointer-events: auto;
     cursor: grab;

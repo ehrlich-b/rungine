@@ -1,12 +1,14 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
+  import { Chess } from 'chess.js';
+  import River from './River.svelte';
   import type { Writable } from 'svelte/store';
   import Board from '../../../frontend/src/components/Board.svelte';
   import AnalysisMoves from '../../../frontend/src/components/AnalysisMoves.svelte';
   import EvalBar from '../../../frontend/src/components/EvalBar.svelte';
   import { parseGame } from './pgn';
   import type { EngineLine } from '../../../frontend/src/lib/engineInfo';
-  let { source, host, seek, line }: { source: Writable<{ pgn: string; src: string }>; host: HTMLElement; seek: Writable<{ ply: number }>; line: Writable<(EngineLine & { fen: string }) | null> } = $props();
+  let { source, host, seek, line, preview }: { preview: Writable<boolean>; source: Writable<{ pgn: string; src: string }>; host: HTMLElement; seek: Writable<{ ply: number }>; line: Writable<(EngineLine & { fen: string }) | null> } = $props();
   let game = $state<ReturnType<typeof parseGame> | null>(null);
   let error = $state('');
   let loading = $state(false);
@@ -19,18 +21,52 @@
   let fen = $derived(game ? (ply ? game.history[ply - 1].after : game.start) : '');
   let live = $derived($line?.fen === fen ? $line : null);
   let score = $derived(live ? { ...live, mateWinner: null } : game?.scores[ply]);
-  let arrows = $derived(live?.pv[0] ? [{ from: live.pv[0].slice(0, 2), to: live.pv[0].slice(2, 4) }] : []);
-  let hasEval = $derived(!!live || game?.scores.some(Boolean));
+  let engineScores = $state<ReturnType<typeof parseGame>['scores']>([]);
+  let riverScores = $derived(game?.scores.map((point,i) => point ?? engineScores[i] ?? null) ?? []);
+  let hasEval = $derived(!!live || riverScores.some(Boolean));
+  let motionFrom = $state('');
+  let previousFen = '', previousPly = -10;
+  let previousGame: typeof game = null;
+  $effect.pre(() => {
+    const nextFen = fen, nextPly = ply, nextGame = game;
+    untrack(() => {
+      motionFrom = nextGame === previousGame && Math.abs(nextPly-previousPly) === 1 ? previousFen : '';
+      previousFen = nextFen; previousPly = nextPly; previousGame = nextGame;
+    });
+  });
+  $effect(() => { void game; untrack(() => { engineScores = []; }); });
+  $effect(() => {
+    if (live) { const result = live.mate !== null ? {cp:null,mate:live.mate,mateWinner:null} : {cp:live.cp ?? 0,mate:null,mateWinner:null}; untrack(() => { engineScores[ply] = result; }); }
+  });
+  let checkSquare = $derived.by(() => {
+    if (!fen) return null;
+    const chess = new Chess(fen);
+    return chess.isCheck() ? chess.board().flat().find(p => p?.type === 'k' && p.color === chess.turn())?.square ?? null : null;
+  });
+  let previewAvailable = $derived(!!live && $preview);
+  let ghost = $state<{piece:string;from:string;to:string;key:string} | null>(null);
+  $effect(() => {
+    // Deeper results for the same root do not restart the preview. Every cycle
+    // reads the newest legal PV; a root change immediately cancels its timer.
+    const root = fen, available = previewAvailable;
+    ghost = null;
+    if (!available || !root || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    let step = 0, preview = new Chess(root);
+    const advance = () => {
+      const moves = untrack(() => live?.pv ?? []);
+      if (!moves.length) return;
+      if (step >= Math.min(6,moves.length)) { step=0; preview = new Chess(root); }
+      try {
+        const uci=moves[step];
+        const move=preview.move({from:uci.slice(0,2),to:uci.slice(2,4),promotion:uci[4]});
+        ghost={piece:move.color === 'w' ? move.piece.toUpperCase() : move.piece,from:move.from,to:move.to,key:root+step+uci}; step++;
+      } catch { step=0; preview=new Chess(root); ghost=null; }
+    };
+    advance(); const timer=setInterval(advance,850);
+    return () => clearInterval(timer);
+  });
   let clock = $derived(game?.clocks[ply]);
   let elapsed = $derived(game?.times[ply]);
-  function scoreLabel(value: NonNullable<ReturnType<typeof parseGame>['scores'][number]>) {
-    if (value.mate !== null) return `${(value.mateWinner ? value.mateWinner === 'b' : value.mate < 0) ? '-' : ''}M${Math.abs(value.mate)}`;
-    return `${value.cp! >= 0 ? '+' : ''}${(value.cp! / 100).toFixed(2)}`;
-  }
-  function graphY(value: NonNullable<ReturnType<typeof parseGame>['scores'][number]>) {
-    const cp = value.mate !== null ? ((value.mateWinner ? value.mateWinner === 'b' : value.mate < 0) ? -1000 : 1000) : value.cp!;
-    return 50 - Math.max(-1000, Math.min(1000, cp)) / 20;
-  }
   let tab = $derived(game ? { ...game.tab, currentId: ply ? String(ply) : 'root' } : null);
   $effect(() => {
     const { pgn, src } = $source;
@@ -96,7 +132,7 @@
     <div class="board-area" bind:clientWidth={width} bind:clientHeight={height}>
       <div class="board-row">
         {#if hasEval}<div class="evaluation" aria-label="Evaluation" title="White's advantage"><EvalBar cp={score?.cp ?? null} mate={score?.mate ?? null} mateWinner={score?.mateWinner ?? null} /></div>{/if}
-        <Board {fen} lastMove={ply ? tab.nodes[String(ply)].uci : null} {arrows} size={Math.max(compact ? 4 : 12, Math.min(compact ? 80 : 44, (width - (hasEval ? (compact ? 12 : 32) : 0) - 20) / 8, compact ? (height - 2) / 8 : 80))} />
+        <Board {fen} {motionFrom} animateMove={!!motionFrom} {checkSquare} {ghost} lastMove={ply ? tab.nodes[String(ply)].uci : null} size={Math.max(compact ? 4 : 12, Math.min(compact ? 80 : 44, (width - (hasEval ? (compact ? 12 : 32) : 0) - 20) / 8, compact ? (height - 2) / 8 : 80))} />
       </div>
     </div>
     {#if clock?.w || clock?.b || elapsed}
@@ -104,22 +140,6 @@
         {#if clock?.w}<span>White <strong data-clock="w">{clock.w}</strong></span>{/if}
         {#if clock?.b}<span>Black <strong data-clock="b">{clock.b}</strong></span>{/if}
         {#if elapsed}<span>Move time <strong data-emt>{elapsed}</strong></span>{/if}
-      </div>
-    {/if}
-    {#if hasEval}
-      <div class="graph-header"><span>Evaluation</span>{#if game.scores[ply]}<strong data-eval>{scoreLabel(game.scores[ply]!)}</strong>{/if}</div>
-      <div class="graph" aria-label="Evaluation graph">
-        <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
-          <line x1="0" x2="1000" y1="50" y2="50" />
-          {#each game.scores as point, i}
-            {#if point && i > 0 && game.scores[i - 1]}
-              <line class="trace" x1={(i - 1) / Math.max(1, game.history.length) * 1000} y1={graphY(game.scores[i - 1]!)} x2={i / Math.max(1, game.history.length) * 1000} y2={graphY(point)} />
-            {/if}
-          {/each}
-        </svg>
-        {#each game.scores as point, i}
-          {#if point}<button class="graph-point" class:selected={i === ply} class:isolated={!game.scores[i - 1] && !game.scores[i + 1]} style:left={`${i / Math.max(1, game.history.length) * 100}%`} style:width={`${100 / Math.max(1, game.history.length)}%`} style:--y={`${graphY(point)}%`} aria-label={`Move ${i}: ${scoreLabel(point)}`} title={`Move ${i}: ${scoreLabel(point)}`} onclick={() => go(i)}></button>{/if}
-        {/each}
       </div>
     {/if}
     <nav aria-label="Playback">
@@ -130,7 +150,7 @@
       <button onkeydown={key} aria-label="Last move" disabled={ply === game.history.length} onclick={() => go(game!.history.length)}>⏭</button>
       <span class="count" aria-live="off">{ply} / {game.history.length}</span>
     </nav>
-    {#if compact}<div class="timeline"><label for="seek">Position</label><input id="seek" type="range" min="0" max={game.history.length} value={ply} aria-label="Seek position" oninput={(event) => go(Number(event.currentTarget.value))} /><output>{ply} / {game.history.length}</output></div>{/if}
+    <div class="river"><River scores={riverScores} {ply} total={game.history.length} onSeek={go}/></div>
     <div class="move-list" bind:this={list}><AnalysisMoves {tab} limit={host.hasAttribute('compact') ? 24 : undefined} onSelect={(id) => go(id === 'root' ? 0 : Number(id))} /></div>
   {:else}<p role="status">No game loaded.</p>{/if}
 </div>
@@ -148,14 +168,7 @@
   .board-row { display:flex; gap:10px; align-items:stretch; justify-content:center; }
   .evaluation { display:flex; }
   .annotations { display:flex; flex-wrap:wrap; gap:4px 16px; margin-top:10px; color:var(--text-muted); font-size:12px; }
-  .annotations strong, .graph-header strong { color:var(--text-primary); font-variant-numeric:tabular-nums; }
-  .graph-header { display:flex; justify-content:space-between; color:var(--text-muted); font-size:12px; margin-top:10px; }
-  .graph { position:relative; height:70px; overflow:hidden; margin:5px 6px 8px; background:var(--surface-2); border-radius:4px; }
-  .graph svg { width:100%; height:100%; overflow:visible; }
-  .graph line { stroke:var(--border-strong); stroke-width:1; vector-effect:non-scaling-stroke; }
-  .graph line.trace { stroke:var(--accent); stroke-width:2; }
-  .graph-point { position:absolute; top:0; transform:translateX(-50%); min-width:0; min-height:0; height:100%; padding:0; border:0; border-radius:0; background:transparent; }
-  .graph-point.isolated::after, .graph-point:hover::after, .graph-point:focus-visible::after, .graph-point.selected::after { content:""; position:absolute; left:50%; top:var(--y); width:8px; height:8px; transform:translate(-50%,-50%); border-radius:50%; background:var(--accent); }
+  .annotations strong { color:var(--text-primary); font-variant-numeric:tabular-nums; }
   nav { display:flex; gap:4px; align-items:center; margin:12px 0; }
   button { font:inherit; color:var(--text-primary); background:var(--surface-2); border:1px solid var(--border); border-radius:5px; min-height:36px; min-width:36px; cursor:pointer; }
   button:hover { border-color:var(--accent); } button:disabled { opacity:.35; cursor:default; } button:focus-visible { outline:2px solid var(--accent); }
@@ -165,7 +178,7 @@
   :global(:host([compact])) .viewer { display:grid; grid-template-columns:minmax(80px, min(48vw, 640px)) minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto; gap:4px 10px; height:100%; padding:6px; overflow:hidden; }
   :global(:host([compact])) header { grid-column:1 / -1; font-size:13px; line-height:20px; }
   :global(:host([compact])) header div { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  :global(:host([compact])) .meta, :global(:host([compact])) .annotations, :global(:host([compact])) .graph-header, :global(:host([compact])) .graph { display:none; }
+  :global(:host([compact])) .meta, :global(:host([compact])) .annotations { display:none; }
   :global(:host([compact])) .board-area { grid-column:1; min-width:0; min-height:0; height:100%; display:grid; align-items:center; }
   :global(:host([compact])) .board-row { gap:4px; --eval-bar-width:6px; --eval-label-size:0; }
   :global(:host([compact])) .move-list { grid-column:2; grid-row:2; min-height:0; overflow:hidden; border:0; }
@@ -194,29 +207,15 @@
   :global(:host([compact])) nav { grid-column:1 / -1; grid-row:3; justify-content:center; }
   :global(:host([compact])) nav button { border:0; border-radius:0; background:var(--surface-2); }
   :global(:host([compact])) nav .play { background:var(--text-primary); color:var(--surface-1); }
-  .timeline { display:flex; align-items:center; gap:12px; border-top:1px solid var(--border); color:var(--text-muted); font:10px ui-monospace,monospace; text-transform:uppercase; }
-  .timeline input { flex:1; min-width:0; accent-color:var(--signal,var(--accent)); }
-  .timeline output { white-space:nowrap; }
-  :global(:host([compact])) .timeline { grid-column:1 / -1; grid-row:4; }
-  @media(min-width:701px) and (min-height:401px) {
-    :global(:host([compact])) .viewer.annotated { grid-template-rows:34px minmax(0,1fr) 20px 50px 22px 40px 32px; }
-    :global(:host([compact])) .annotated .board-area { grid-row:1 / 6; }
-    :global(:host([compact])) .annotated .graph-header { display:flex; grid-column:2; grid-row:3; margin:0; }
-    :global(:host([compact])) .annotated .graph { display:block; grid-column:2; grid-row:4; height:auto; margin:0 6px; }
-    :global(:host([compact])) .annotated .annotations { display:flex; grid-column:2; grid-row:5; margin:0; }
-    :global(:host([compact])) .annotated nav { grid-row:6; }
-    :global(:host([compact])) .annotated .timeline { grid-row:7; }
-  }
   @media(max-width:700px) and (min-height:401px) {
     :global(:host([compact])) .viewer { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) 26px 106px 44px 44px; gap:4px; }
     :global(:host([compact])) .board-area { grid-column:1; grid-row:1; }
+    :global(:host([compact])) .river { grid-row:5; }
     :global(:host([compact])) header { grid-column:1; grid-row:2; }
     :global(:host([compact])) .move-list { grid-column:1; grid-row:3; }
     :global(:host([compact])) .move-list :global(.moves) { grid-auto-rows:32px; }
     :global(:host([compact])) nav { grid-row:4; }
     :global(:host([compact])) nav button { min-height:44px; min-width:44px; }
-    :global(:host([compact])) .timeline input { height:44px; }
-    :global(:host([compact])) .timeline { grid-row:5; }
   }
   @media(max-height:400px) {
     :global(:host([compact])) .viewer { grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); grid-template-rows:20px minmax(0,1fr) 27px 20px; gap:0 10px; }
@@ -227,7 +226,15 @@
     :global(:host([compact])) .move-list :global(button) { min-height:24px; padding:0 4px; font-size:11px; }
     :global(:host([compact])) nav { grid-row:3; }
     :global(:host([compact])) nav button { min-height:24px; }
-    :global(:host([compact])) .timeline { grid-row:4; }
   }
   @media(prefers-reduced-motion:reduce) { :global(*) { animation:none!important; transition:none!important; } }
+
+  .river { height:60px; min-width:0; }
+  :global(:host([compact])) .river { grid-column:1 / -1; grid-row:4; height:100%; }
+  @media(min-width:701px) and (min-height:401px) {
+    :global(:host([compact])) .viewer.annotated { grid-template-rows:34px minmax(0,1fr) 40px 48px; }
+    :global(:host([compact])) .annotated .board-area { grid-row:1 / 3; }
+    :global(:host([compact])) .annotated nav { grid-row:3; }
+  }
+  @media(max-width:700px) and (min-height:401px) { :global(:host([compact])) .river { grid-row:5; } }
 </style>

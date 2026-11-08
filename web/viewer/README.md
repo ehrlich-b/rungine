@@ -67,3 +67,22 @@ analysis tree without importing the desktop bridge or workspace store.
 `chess.js` is bundled under its BSD-2-Clause license, reproduced in
 `THIRD_PARTY_NOTICES.txt`; Svelte is MIT licensed. No runtime dependency
 requests are made. Rebuilding preserves the third-party notice in the bundle.
+
+The position track becomes an evaluation river when the game has `[%eval]`
+comments or the host supplies local engine results. Unscored intervals remain
+empty; games without evaluations keep the range slider. Drag or touch the track
+to seek, or focus it and use the arrow keys. Large evaluation changes have dots.
+
+Adjacent positions glide, including castling and captures. Long seeks cancel
+piece motion. Checks pulse briefly. Reduced motion disables these effects and
+principal variation previews. A supplied `analysis` line previews up to six
+legal UCI moves as translucent pieces; it is accepted only for its root FEN.
+Set `viewer.previewing = false` to pause that preview while retaining the line,
+and set it to `true` while the line is hovered or focused.
+
+For the bounded browser checks, build with
+`python3 web/home/build.py --with-engine`, then run
+`PLAYWRIGHT_BROWSERS_PATH=/work/cache/ms-playwright node web/viewer/tests/motion.mjs`
+and `node web/home/tests/design.mjs` from the repository root. The river fixture
+contains depth-four local NGN scores for the existing Black Marlin game; the
+terminal position has no invented evaluation.

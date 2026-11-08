@@ -9,6 +9,9 @@ import { Chess } from '../../../frontend/node_modules/chess.js/dist/esm/chess.js
 const require = createRequire(new URL('../../../frontend/package.json', import.meta.url));
 const { chromium } = require('@playwright/test');
 const output=resolve('../evidence/redesign'); await mkdir(output,{recursive:true});
+assert((await readFile('web/viewer/rungine-viewer.js')).length<200_000);
+assert((await readFile('web/home/dist/index.html')).length<200_000);
+assert((await readFile('web/home/dist/analyze.html')).length<=7_000_000);
 const pages=new Map(await Promise.all(['index.html','analyze.html'].map(async n=>[n,await readFile('web/home/dist/'+n)])));
 const server=createServer((req,res)=>{
   res.setHeader('Content-Type','text/html'); res.setHeader('Cache-Control','no-store'); res.setHeader('X-Content-Type-Options','nosniff');
@@ -81,10 +84,18 @@ try {
   const board=await phoneViewer.locator('.grid').boundingBox();const minimum=height===844?320:150;
   assert(board && Math.abs(board.width-board.height)<1 && board.width>=minimum,`annotated ${height} ${theme} board: ${JSON.stringify(board)}`);
   for(const selector of ['.grid','.evaluation','.result','nav','.timeline','.moves .current']) {const box=await phoneViewer.locator(selector).boundingBox();assert(box&&box.x>=-1&&box.y>=-1&&box.x+box.width<=391&&box.y+box.height<=height+1,`annotated ${height} ${theme} ${selector}: ${JSON.stringify(box)}`);}
+  await phoneViewer.locator('.graph').waitFor();
+  const riverBox=await phoneViewer.locator('#seek').boundingBox();
+  const touch=await phonePage.context().newCDPSession(phonePage);
+  await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:riverBox.x+riverBox.width*.15,y:riverBox.y+riverBox.height/2}]});
+  await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:riverBox.x+riverBox.width*.8,y:riverBox.y+riverBox.height/2}]});
+  await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  assert(Number(await phoneViewer.locator('[data-ply]').getAttribute('data-ply'))>12,'touch river scrubs the board live');
+  await touch.detach();
   const bounds=await phoneFrame.locator('body').evaluate(el=>({width:el.scrollWidth,height:el.scrollHeight}));assert(bounds.width<=390&&bounds.height<=height,JSON.stringify(bounds));
   await phone.close();
  }
- report.checks.annotatedPhoneBounds=true;
+ report.checks.annotatedPhoneBounds=true;report.checks.touchRiver=true;
  await viewer.evaluate(el=>el.pgn='[Result "*"]\n\n1. e4 {[%eval 0.45] [%clk 0:04:59]} *');await viewer.getByRole('button',{name:'Last move',exact:true}).click();assert.equal(await viewer.locator('[data-clock="w"]').textContent(),'0:04:59');assert.equal(await viewer.locator('[data-eval]').textContent(),'+0.45');report.checks.annotationsPresent=true;
  await viewer.evaluate(el=>el.pgn='[Result "*"]\n\n1. e4 *');await viewer.getByRole('button',{name:'Last move',exact:true}).click();assert.equal(await viewer.locator('[data-clock]').count(),0);assert.equal(await viewer.locator('.graph').count(),0);report.checks.annotationsAbsent=true;
  assert.equal(await frame.locator('body').evaluate(()=>window.animationCalls),0);assert.equal(await viewer.evaluate(el=>el.shadowRoot.getAnimations().length),0);report.checks.reducedMotion=true;
