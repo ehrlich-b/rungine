@@ -147,11 +147,11 @@
       </div>
     {/if}
     <nav aria-label="Playback">
-      <button onkeydown={key} aria-label="First move" disabled={ply === 0} onclick={() => go(0)}>⏮</button>
-      <button onkeydown={key} aria-label="Previous move" disabled={ply === 0} onclick={() => go(ply - 1)}>◀</button>
-      <button onkeydown={key} class="play" aria-label={playing ? 'Pause' : 'Play'} onclick={() => { if (ply === game!.history.length) ply = 0; playing = !playing; }}>{playing ? 'Pause' : 'Play'}</button>
-      <button onkeydown={key} aria-label="Next move" disabled={ply === game.history.length} onclick={() => go(ply + 1)}>▶</button>
-      <button onkeydown={key} aria-label="Last move" disabled={ply === game.history.length} onclick={() => go(game!.history.length)}>⏭</button>
+      <button onkeydown={key} aria-label="First move" disabled={ply === 0} onclick={() => go(0)}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 4v12M15 4l-7 6 7 6"/></svg></button>
+      <button onkeydown={key} aria-label="Previous move" disabled={ply === 0} onclick={() => go(ply - 1)}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4l-6 6 6 6"/></svg></button>
+      <button onkeydown={key} class="play" aria-label={playing ? 'Pause' : 'Play'} onclick={() => { if (ply === game!.history.length) ply = 0; playing = !playing; }}><svg viewBox="0 0 20 20" aria-hidden="true">{#if playing}<path d="M7 4v12M13 4v12"/>{:else}<path d="M6 3l10 7-10 7Z"/>{/if}</svg>{playing ? 'Pause' : 'Play'}</button>
+      <button onkeydown={key} aria-label="Next move" disabled={ply === game.history.length} onclick={() => go(ply + 1)}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 4l6 6-6 6"/></svg></button>
+      <button onkeydown={key} aria-label="Last move" disabled={ply === game.history.length} onclick={() => go(game!.history.length)}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 4l7 6-7 6M15 4v12"/></svg></button>
       <span class="count" aria-live="off">{ply} / {game.history.length}</span>
     </nav>
     <div class="river"><River scores={riverScores} {ply} total={game.history.length} onSeek={go}/></div>
@@ -174,6 +174,8 @@
   .annotations { display:flex; flex-wrap:wrap; gap:4px 16px; margin-top:10px; color:var(--text-muted); font-size:12px; }
   .annotations strong { color:var(--text-primary); font-variant-numeric:tabular-nums; }
   nav { display:flex; gap:4px; align-items:center; margin:12px 0; }
+  nav button { display:inline-flex; align-items:center; justify-content:center; gap:6px; }
+  nav svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
   button { font:inherit; color:var(--text-primary); background:var(--surface-2); border:1px solid var(--border); border-radius:5px; min-height:36px; min-width:36px; cursor:pointer; }
   button:hover { border-color:var(--accent); } button:disabled { opacity:.35; cursor:default; } button:focus-visible { outline:2px solid var(--accent); }
   .play { padding:0 12px; min-width:64px; } .count { margin-left:auto; font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; }
@@ -208,7 +210,8 @@
   :global(:host([compact])) .move-list :global(button) { text-align:left; border-radius:0; border-bottom:1px solid var(--border); margin:0; padding:0 10px; font:13px ui-monospace,monospace; }
   :global(:host([compact])) .move-list :global(button.more) { grid-column:1 / -1; }
   :global(:host([compact])) .move-list :global(button.current) { background:var(--blue-bg,var(--surface-2)); color:var(--accent); box-shadow:inset 2px 0 var(--accent); }
-  :global(:host([compact])) nav { grid-column:1 / -1; grid-row:3; justify-content:center; }
+  :global(:host([compact])) nav { grid-column:1 / -1; grid-row:3; justify-content:center; position:relative; }
+  :global(:host([compact])) nav .count { position:absolute; right:0; }
   :global(:host([compact])) nav button { border:0; border-radius:0; background:var(--surface-2); }
   :global(:host([compact])) nav .play { background:var(--text-primary); color:var(--surface-1); }
   @media(max-width:700px) and (min-height:401px) {

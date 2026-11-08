@@ -1,5 +1,5 @@
 // Reproduce the twenty-second scrub / playback / local analysis sequence.
-import {createServer}from'node:http';import{readFile,mkdir,writeFile}from'node:fs/promises';import{createRequire}from'node:module';import{resolve}from'node:path';
+import {createServer}from'node:http';import{readFile,mkdir,writeFile}from'node:fs/promises';import{createRequire}from'node:module';import{resolve}from'node:path';import{execFileSync}from'node:child_process';
 const require=createRequire(new URL('../../../frontend/package.json',import.meta.url));const{chromium}=require('@playwright/test');
 const out=resolve('../evidence/motion');const scratch=resolve('../video-scratch');await mkdir(scratch,{recursive:true});
 const pages=new Map(await Promise.all(['index.html','analyze.html'].map(async n=>['/'+n,await readFile('web/home/dist/'+n)])));
@@ -13,7 +13,9 @@ try{
  await p.locator('#destination').click();await p.locator('#engine[data-fen]').waitFor({timeout:12000});await v.evaluate((e,g)=>{e.pgn=g;e.ply=40},fixture);await v.locator('[data-ghost]').waitFor();
  await p.waitForTimeout(Math.max(0,20200-(Date.now()-started)));
  if(name==='clip.webm')await p.screenshot({path:resolve(out,'desktop-dark.png')});
- await context.close();await video.saveAs(resolve(out,name));
+ await context.close();
+ // Keep the original recording in scratch and encode the retained copy to fit the media budget.
+ execFileSync('/work/cache/ms-playwright/ffmpeg-1013/ffmpeg-linux',['-y','-i',await video.path(),'-c:v','libvpx-vp9','-crf','38','-b:v','0','-threads','2','-deadline','good','-cpu-used','4',resolve(out,name)],{stdio:'pipe'});
  if(name==='clip.webm')for(const [height,theme,file]of[[844,'light','phone-light.png'],[244,'dark','short-dark.png']]){const c=await b.newContext({viewport:{width:390,height},colorScheme:theme});const pp=await c.newPage();await pp.goto(origin+'/index.html');const vv=pp.locator('rungine-viewer');await vv.locator('[data-ply]').waitFor();await vv.evaluate((e,g)=>{e.pgn=g;e.ply=40},fixture);await vv.locator('.graph').waitFor();await pp.screenshot({path:resolve(out,file)});await c.close()}
  console.log(JSON.stringify({clip:name,width:1440,height:900,elapsedMs:Date.now()-started,sequence:['scrub','play','local NGN analysis']}));
 }finally{await b.close();await new Promise(r=>server.close(r))}

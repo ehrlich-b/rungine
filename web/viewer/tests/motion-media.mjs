@@ -9,6 +9,8 @@ try{
   report.clips.push({path:name,...meta,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')});await page.close();
  }
  for(const name of['desktop-dark.png','phone-light.png','short-dark.png']){const raw=await readFile(resolve(out,name));assert.equal(raw.subarray(1,4).toString(),'PNG');report.stills.push({path:name,bytes:raw.length,sha256:createHash('sha256').update(raw).digest('hex')})}
+ report.mediaBytes=[...report.clips,...report.stills].reduce((sum,item)=>sum+item.bytes,0);assert(report.mediaBytes<=5*1024*1024,'clips and stills exceed 5 MiB');
+ for(const clip of report.clips){const frames=JSON.parse(await readFile(resolve(out,clip.path+'-all-frames.json'),'utf8'));assert.equal(frames.name,clip.path);assert(frames.decodedFrames>=375&&frames.decodedFrames<=625);assert.equal(frames.sheets.length,Math.ceil(frames.decodedFrames/64));}
  assert.notEqual(report.clips[0].sha256,report.clips[1].sha256);assert((await readFile('../evidence/motion/visual-review.md','utf8')).includes('Fixed once'));
  await writeFile(resolve(out,'media.json'),JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report,null,2));
 }finally{await b.close();await new Promise(r=>server.close(r))}

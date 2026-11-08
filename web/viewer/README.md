@@ -73,7 +73,8 @@ comments or the host supplies local engine results. Unscored intervals remain
 empty; games without evaluations keep the range slider. Drag or touch the track
 to seek, or focus it and use the arrow keys. Large evaluation changes have dots.
 
-Adjacent positions glide, including castling and captures. Long seeks cancel
+Adjacent positions glide, including castling, captures and promotions in both
+directions. Long seeks cancel
 piece motion. Checks pulse briefly. Reduced motion disables these effects and
 principal variation previews. A supplied `analysis` line previews up to six
 legal UCI moves as translucent pieces; it is accepted only for its root FEN.
@@ -82,7 +83,11 @@ and set it to `true` while the line is hovered or focused.
 
 For the bounded browser checks, build with
 `python3 web/home/build.py --with-engine`, then run
-`PLAYWRIGHT_BROWSERS_PATH=/work/cache/ms-playwright node web/viewer/tests/motion.mjs`
-and `node web/home/tests/design.mjs` from the repository root. The river fixture
+`PLAYWRIGHT_BROWSERS_PATH=/work/cache/ms-playwright node web/viewer/tests/motion.mjs`,
+`node web/viewer/tests/promotion.mjs`, `node web/viewer/tests/pv.mjs`
+and `node web/home/tests/design.mjs` from the repository root, with the same
+browser cache environment for each browser command. The promotion probe covers
+both colors, all promotion types, captures, repeated Previous/Next and adjacent
+river seeking, with full position oracles and reduced motion. The river fixture
 contains depth-four local NGN scores for the existing Black Marlin game; the
 terminal position has no invented evaluation.

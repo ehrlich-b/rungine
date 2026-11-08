@@ -198,8 +198,19 @@
     }
     for(const target of added) {
       let index=removed.findIndex(p=>p.piece === target.piece);
-      // Promotion retains the moving pawn's origin in either direction.
-      if(index<0) index=removed.findIndex(p=>p.piece.toUpperCase()==='P' && (p.piece===p.piece.toUpperCase())===(target.piece===target.piece.toUpperCase()));
+      // Across promotion the type changes, but the pawn and promoted piece
+      // share a color and adjacent ranks/files. Match the pair in either
+      // direction, including capture promotions and underpromotions.
+      if(index<0) index=removed.findIndex(origin=>{
+        if((origin.piece===origin.piece.toUpperCase()) !== (target.piece===target.piece.toUpperCase())) return false;
+        const pawn=origin.piece.toUpperCase()==='P' ? origin : target.piece.toUpperCase()==='P' ? target : null;
+        if(!pawn) return false;
+        const promoted=pawn===origin ? target : origin;
+        const white=pawn.piece==='P';
+        return 'QRBN'.includes(promoted.piece.toUpperCase()) &&
+          pawn.square[1]===(white?'7':'2') && promoted.square[1]===(white?'8':'1') &&
+          Math.abs(pawn.square.charCodeAt(0)-promoted.square.charCodeAt(0))<=1;
+      });
       if(index<0) continue;
       const origin=removed.splice(index,1)[0], a=squareCenter(origin.square)!, b=squareCenter(target.square)!;
       offsets.set(target.square,{dx:a.x-b.x,dy:a.y-b.y,key:fen});
@@ -219,7 +230,10 @@
     const play=(off:SlideOffset) => {
       animation?.cancel();
       node.style.zIndex=off?'3':'';
-      if (!off || off.key===current || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      // A restored capture can reuse this span without an offset. Clear its
+      // remembered move so replaying the same promotion glides again.
+      if (!off) { current=''; return; }
+      if (off.key===current || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
       current=off.key;
       animation=node.animate([{transform:`translate(${off.dx}px,${off.dy}px)`},{transform:'translate(0,0)'}],{duration:240,easing:'cubic-bezier(.2,.7,.2,1)'});
     };
