@@ -20,9 +20,9 @@
   let list = $state<HTMLDivElement>();
   let fen = $derived(game ? (ply ? game.history[ply - 1].after : game.start) : '');
   let live = $derived($line?.fen === fen ? $line : null);
-  let score = $derived(live ? { ...live, mateWinner: null } : game?.scores[ply]);
   let engineScores = $state<ReturnType<typeof parseGame>['scores']>([]);
   let riverScores = $derived(game?.scores.map((point,i) => point ?? engineScores[i] ?? null) ?? []);
+  let score = $derived(live ? { ...live, mateWinner: null } : riverScores[ply]);
   let hasEval = $derived(!!live || riverScores.some(Boolean));
   let motionFrom = $state('');
   let previousFen = '', previousPly = -10;
@@ -38,7 +38,15 @@
   $effect(() => {
     if (live) { const result = live.mate !== null ? {cp:null,mate:live.mate,mateWinner:null} : {cp:live.cp ?? 0,mate:null,mateWinner:null}; untrack(() => { engineScores[ply] = result; }); }
   });
-  let previewAvailable = $derived(!!live && $preview);
+  let reducedMotion = $state(false);
+  $effect(() => {
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => { reducedMotion = media.matches; };
+    update();
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  });
+  let previewAvailable = $derived(!!live && $preview && !reducedMotion);
   let ghost = $state<{piece:string;from:string;to:string;key:string;root:string;before:string} | null>(null);
   let boardFen = $derived(previewAvailable && ghost?.root === fen ? ghost.before : fen);
   let checkSquare = $derived.by(() => {
@@ -52,7 +60,7 @@
     // A root change immediately cancels the timer and restores the game board.
     const root = fen, available = previewAvailable;
     ghost = null;
-    if (!available || !root || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (!available || !root) return;
     let step = 0, preview = new Chess(root), moves: string[] = [];
     const advance = () => {
       if (step >= Math.min(6,moves.length)) {

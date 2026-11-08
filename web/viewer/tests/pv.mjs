@@ -70,6 +70,21 @@ try {
   await page.clock.runFor(1700);
   assert.equal(await viewer.locator('[data-ghost]').count(), 0);
   const selected = new Chess(); selected.move('e4'); await expectPosition(selected);
+  // Changing the motion preference during a line restores the selected root.
+  await viewer.evaluate((el, fen) => { el.ply = 0; el.analysis = {fen, depth: 8, cp: 84, mate: null, pv: ['e2e4','e7e5'], san: []}; el.previewing = true; }, root);
+  await viewer.locator('[data-ghost]').waitFor();
+  await page.clock.runFor(850);
+  await page.emulateMedia({reducedMotion: 'reduce'});
+  await viewer.locator('[data-ghost]').waitFor({state: 'detached'});
+  await page.clock.runFor(2550);
+  await expectPosition(new Chess(root));
+  // A retained engine score must appear in both the river and the bar after navigation.
+  await viewer.evaluate(el => { el.analysis = null; el.previewing = false; el.ply = 1; });
+  await viewer.locator('[data-ply="1"]').waitFor();
+  await viewer.evaluate(el => el.ply = 0);
+  await viewer.locator('[data-ply="0"]').waitFor();
+  assert.equal(await viewer.locator('[data-eval]').textContent(), '+0.84');
+  assert.equal(await viewer.locator('.evalbar').getAttribute('title'), '+0.8');
   assert.deepEqual(report.errors, []);
   await writeFile('../evidence/motion/pv.json', JSON.stringify(report, null, 2) + '\n');
   console.log(`PV position oracle passed for ${report.positions.length} moves, cycle updates, hover exit and root cancellation.`);
