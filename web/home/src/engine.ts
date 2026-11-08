@@ -112,7 +112,14 @@ button.onclick = () => {
   button.setAttribute('aria-pressed',String(active));
   button.textContent = active ? 'Stop' : 'Analyze';
   if (active) void search();
-  else { cancel(); status.textContent = 'Stopped'; }
+  else {
+    cancel(); cancelAnimationFrame(scoreFrame);
+    if (line) {
+      shownCp = line.cp ?? 0; shownDepth = line.depth;
+      score.textContent = line.mate !== null ? `${line.mate < 0 ? '−' : ''}M${Math.abs(line.mate)}` : `${shownCp >= 0 ? '+' : '−'}${(Math.abs(shownCp) / 100).toFixed(2)}`;
+    }
+    status.textContent = 'Stopped';
+  }
 };
 pv.onpointerenter=()=>{viewer.previewing=true;};
 pv.onpointerleave=()=>{viewer.previewing=active;};
