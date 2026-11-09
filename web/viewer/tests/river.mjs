@@ -115,7 +115,9 @@ try {
     }
     await page.mouse.up();
     await viewer.locator('#seek').fill('40');
-    await page.waitForTimeout(Math.max(0,20000-(Date.now()-started)));
+    // Leave a recording tail so delayed Chromium video frames still cover
+    // the full twenty-second excerpt; ffmpeg trims the retained clip below.
+    await page.waitForTimeout(Math.max(0,24000-(Date.now()-started)));
     await context.close();
     const clip = resolve(out,'scrub-vp9.webm');
     execFileSync('/work/cache/ms-playwright/ffmpeg-1013/ffmpeg-linux',['-y','-i',await video.path(),'-t','20','-c:v','libvpx-vp9','-b:v','400k','-minrate','400k','-maxrate','400k','-threads','2','-deadline','good','-cpu-used','4',clip],{stdio:'pipe'});
