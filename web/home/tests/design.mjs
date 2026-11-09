@@ -37,6 +37,8 @@ try {
   assert(board.width>=minimum && board.height>=minimum,`${mode} ${width}x${height} board ${JSON.stringify(board)} < ${minimum}`);
   const bounds=await frame.locator('body').evaluate(el=>({width:el.scrollWidth,height:el.scrollHeight}));assert(bounds.width<=width&&bounds.height<=height,JSON.stringify(bounds));
   for(const sel of ['rungine-viewer .result','rungine-viewer nav','rungine-viewer .moves .current','rungine-viewer .timeline']){const box=await frame.locator(sel).boundingBox();assert(box&&box.x>=0&&box.y>=0&&box.x+box.width<=width+1&&box.y+box.height<=height+1,`${sel}: ${JSON.stringify(box)}`);}
+  const viewerBox=await frame.locator('rungine-viewer').boundingBox();const scoreBox=await frame.locator('rungine-viewer .score-label').boundingBox();
+  assert(scoreBox&&viewerBox&&scoreBox.y>=viewerBox.y&&scoreBox.y+scoreBox.height<=viewerBox.y+viewerBox.height,`Game score clipped: ${JSON.stringify({scoreBox,viewerBox})}`);
   const screenshot=`${mode}-${width}x${height}-${theme}.png`;await page.screenshot({path:resolve(output,screenshot)});report.cases.push({width,height,theme,mode,board:board.width,screenshot,passed:true});await context.close();
  }
  const context=await browser.newContext({viewport:{width:1440,height:900},reducedMotion:'reduce'});const page=await context.newPage();await context.addInitScript(() => { const animate=Element.prototype.animate; window.animationCalls=0; Element.prototype.animate=function(...args) { window.animationCalls++; return animate.apply(this,args); }; });watch(page);await page.goto(origin+'/parent.html');const frame=frameOf(page);const viewer=frame.locator('rungine-viewer');await viewer.locator('[data-ply="40"]').waitFor();

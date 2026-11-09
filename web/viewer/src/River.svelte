@@ -60,5 +60,5 @@
   .trace{stroke:currentColor;stroke-width:2;fill:none;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
   .point{fill:currentColor;opacity:0}.point.swing,.point.isolated{opacity:1}.swing{fill:var(--signal,var(--accent));stroke:var(--surface-1);stroke-width:1;vector-effect:non-scaling-stroke}
   .cursor{stroke:var(--text-primary);stroke-width:1;vector-effect:non-scaling-stroke}.head{fill:var(--surface-1);stroke:currentColor;stroke-width:2;vector-effect:non-scaling-stroke}
-  @media(max-height:400px){label{font-size:8px}.timeline{gap:6px}}
+  @media(max-height:400px){label{display:flex;align-items:baseline;gap:4px;font-size:8px}.score-label{gap:4px}.score-label strong{font-size:10px}.timeline{gap:6px}}
 </style>
