@@ -50,3 +50,11 @@ use the desk's 16:10 frame at 390 and 1440 pixels, light and dark themes, with
 0/1/8/24/25 long-name move states and actual NGN analysis. The video uses actual
 searches without accelerated clocks. `verify.py` checks build budgets,
 reproducibility, embedded Wasm identity, ancestry, commit identities and media.
+
+The default Black Marlin replay uses `ngn-vs-black-marlin-annotated.pgn`, copied
+verbatim from the checked-in October 19 corpus game `Black Marlin 9.0-26-white`.
+The original video-render PGN stays intact. The river test verifies that all 97
+plies match it and that the annotations match the corpus. The game river uses
+these recorded evaluations; the separately labelled Engine now score retains
+its depth when stopped. The unannotated Berserk game explicitly says that it
+has no game evaluations.

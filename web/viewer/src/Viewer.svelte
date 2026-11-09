@@ -21,9 +21,9 @@
   let fen = $derived(game ? (ply ? game.history[ply - 1].after : game.start) : '');
   let live = $derived($line?.fen === fen ? $line : null);
   let engineScores = $state<ReturnType<typeof parseGame>['scores']>([]);
-  let riverScores = $derived(game?.scores.map((point,i) => point ?? engineScores[i] ?? null) ?? []);
-  let score = $derived(live ? { ...live, mateWinner: null } : riverScores[ply]);
-  let hasEval = $derived(!!live || riverScores.some(Boolean));
+  let riverScores = $derived(game?.scores ?? []);
+  let score = $derived(live ? { ...live, mateWinner: null } : (engineScores[ply] ?? riverScores[ply]));
+  let hasEval = $derived(!!live || engineScores.some(Boolean) || riverScores.some(Boolean));
   let motionFrom = $state('');
   let previousFen = '', previousPly = -10;
   let previousGame: typeof game = null;

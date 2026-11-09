@@ -69,8 +69,14 @@ analysis tree without importing the desktop bridge or workspace store.
 requests are made. Rebuilding preserves the third-party notice in the bundle.
 
 The position track becomes an evaluation river when the game has `[%eval]`
-comments or the host supplies local engine results. Unscored intervals remain
-empty; games without evaluations keep the range slider. Drag or touch the track
+comments. Its fixed White-POV scale is `50 - 42 × tanh(cp / 200)` in a
+100-unit plot: small swings stay visible while large advantages and mate compress
+near the edges. White advantage uses the accent tone above zero; Black advantage
+uses the ink tone below. The separate Game value follows the scrub position.
+Unscored intervals remain empty; games without recorded evaluations say
+“No game evaluations” and still accept seeking. Local engine results stay in the
+evaluation bar and the Engine now panel, with their depth, rather than becoming
+recorded game scores. Drag or touch the track
 to seek, or focus it and use the arrow keys. Large evaluation changes have dots.
 
 Adjacent positions glide, including castling, captures and promotions in both
@@ -91,3 +97,8 @@ both colors, all promotion types, captures, repeated Previous/Next and adjacent
 river seeking, with full position oracles and reduced motion. The river fixture
 contains depth-four local NGN scores for the existing Black Marlin game; the
 terminal position has no invented evaluation.
+
+The focused river check is `node web/viewer/tests/river.mjs` after building the
+home pages. Add `--record` to capture twenty seconds of sample-game scrubbing
+as VP9. It checks the scale against a +32.87-pawn endpoint, missing scores, gaps,
+source labels, and PGN value/FEN oracles at both widths and themes.

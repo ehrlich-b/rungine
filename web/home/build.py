@@ -25,7 +25,7 @@ run('npm', 'run', 'build:viewer', '--prefix', 'frontend')
 bundle = inline((root / 'web/viewer/rungine-viewer.js').read_text())
 games = [{'id': game_id, 'label': label, 'pgn': (root / 'web/examples/ngn' / filename).read_text()}
          for game_id, label, filename in [
-             ('black-marlin', 'Black Marlin 9.0', 'ngn-vs-black-marlin.pgn'),
+             ('black-marlin', 'Black Marlin 9.0', 'ngn-vs-black-marlin-annotated.pgn'),
              ('berserk', 'Berserk 12', 'ngn-vs-berserk.pgn')]]
 data = json.dumps(games, ensure_ascii=True).replace('<', r'\u003c')
 style = (root / 'web/home/src/home.css').read_text()
@@ -34,7 +34,7 @@ app = inline((root / 'web/home/src/home.js').read_text())
 def page(engine=False, payload='', runtime=''):
     link = '<a id="destination" href="index.html">Games</a>' if engine else (
         '<a id="destination" href="analyze.html">Analyze</a>' if args.with_engine else '')
-    engine_panel = '''<section id="engine" aria-label="Engine analysis"><div class="engine-heading"><strong id="score" title="White's advantage">—</strong><span id="status" role="status">Ready</span><button id="analyze" type="button" aria-pressed="false">Analyze</button></div><div id="pv" aria-label="Principal variation"></div></section>''' if engine else ''
+    engine_panel = '''<section id="engine" aria-label="Engine analysis"><div class="engine-heading"><span id="engine-label">Engine now</span><strong id="score" title="White's advantage">—</strong><span id="depth">Depth —</span><span id="status" role="status">Ready</span><button id="analyze" type="button" aria-pressed="false">Analyze</button></div><div id="pv" aria-label="Principal variation"></div></section>''' if engine else ''
     embedded = ('<script id="ngn-wasm" type="application/octet-stream">' + payload + '</script><script>' + runtime + '</script>') if engine else ''
     return f'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NGN {'analysis' if engine else 'games'}</title><link rel="icon" href="data:,"><style>{style}</style></head>

@@ -32,5 +32,7 @@ try {
   await page.waitForTimeout(500);
   assert.equal(await page.locator('#score').textContent(), expected);
   assert.equal(await page.locator('#status').textContent(), 'Stopped');
+  assert.equal(await page.locator('#engine-label').textContent(), 'Engine now');
+  assert.equal(await page.locator('#depth').textContent(), `Depth ${result.depth}`);
   console.log(JSON.stringify({depth: result.depth, cp: result.cp, mate: result.mate, expected, score: await page.locator('#score').textContent()}));
 } finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }

@@ -8,7 +8,7 @@ const require = createRequire(new URL('../../../frontend/package.json', import.m
 const {chromium} = require('@playwright/test');
 const bundle = await readFile('web/viewer/rungine-viewer.js');
 const server = createServer((req, res) => {
-  res.setHeader('Content-Type', req.url === '/viewer.js' ? 'text/javascript' : 'text/html');
+  res.setHeader('Content-Type', req.url === '/viewer.js' ? 'text/javascript; charset=utf-8' : 'text/html; charset=utf-8');
   res.end(req.url === '/viewer.js' ? bundle : '<rungine-viewer></rungine-viewer><script src="/viewer.js"></script>');
 });
 await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -78,12 +78,14 @@ try {
   await viewer.locator('[data-ghost]').waitFor({state: 'detached'});
   await page.clock.runFor(2550);
   await expectPosition(new Chess(root));
-  // A retained engine score must appear in both the river and the bar after navigation.
+  // A retained engine score stays in the bar, without inventing game evaluations.
   await viewer.evaluate(el => { el.analysis = null; el.previewing = false; el.ply = 1; });
   await viewer.locator('[data-ply="1"]').waitFor();
   await viewer.evaluate(el => el.ply = 0);
   await viewer.locator('[data-ply="0"]').waitFor();
-  assert.equal(await viewer.locator('[data-eval]').textContent(), '+0.84');
+  assert.equal(await viewer.locator('[data-eval]').textContent(), '—');
+  assert.equal(await viewer.locator('.graph').count(), 0);
+  assert.equal(await viewer.locator('.no-evals').textContent(), 'No game evaluations');
   assert.equal(await viewer.locator('.evalbar').getAttribute('title'), '+0.8');
   assert.deepEqual(report.errors, []);
   await writeFile('../evidence/motion/pv.json', JSON.stringify(report, null, 2) + '\n');

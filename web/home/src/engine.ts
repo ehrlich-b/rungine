@@ -5,6 +5,7 @@ type Viewer = HTMLElement & { previewing:boolean; analysis: (EngineLine & { fen:
 const viewer = document.querySelector<Viewer>('rungine-viewer')!;
 const button = document.querySelector<HTMLButtonElement>('#analyze')!;
 const score = document.querySelector<HTMLElement>('#score')!;
+const depth = document.querySelector<HTMLElement>('#depth')!;
 const status = document.querySelector<HTMLElement>('#status')!;
 const pv = document.querySelector<HTMLElement>('#pv')!;
 const panel = document.querySelector<HTMLElement>('#engine')!;
@@ -25,7 +26,7 @@ function easeMetrics(result: EngineLine) {
     shownCp=fromCp+((result.cp??0)-fromCp)*eased;
     shownDepth=fromDepth+(result.depth-fromDepth)*eased;
     score.textContent=result.mate!==null?`${result.mate<0?'−':''}M${Math.abs(result.mate)}`:`${shownCp>=0?'+':'−'}${(Math.abs(shownCp)/100).toFixed(2)}`;
-    status.textContent=`Depth ${Math.round(shownDepth)}`;
+    depth.textContent=`Depth ${Math.round(shownDepth)}`;
     if(t<1) scoreFrame=requestAnimationFrame(draw);
   };
   scoreFrame=requestAnimationFrame(draw);
@@ -44,7 +45,7 @@ function module() {
 function clear() {
   cancelAnimationFrame(scoreFrame); shownCp=0; shownDepth=0;
   line = null; visibleMoves = 8; viewer.analysis = null;
-  score.textContent = '—'; pv.replaceChildren(); delete panel.dataset.fen;
+  score.textContent = '—'; depth.textContent = 'Depth —'; pv.replaceChildren(); delete panel.dataset.fen;
 }
 function cancel() {
   ++generation;
@@ -55,6 +56,7 @@ function render() {
   viewer.analysis = {...line, fen};
   panel.dataset.fen = fen;
   easeMetrics(line);
+  status.textContent = '';
   pv.replaceChildren();
   const moves = document.createElement('span');
   moves.textContent = line.san.slice(0, visibleMoves).join(' ');
@@ -116,6 +118,7 @@ button.onclick = () => {
     cancel(); cancelAnimationFrame(scoreFrame);
     if (line) {
       shownCp = line.cp ?? 0; shownDepth = line.depth;
+      depth.textContent = `Depth ${line.depth}`;
       score.textContent = line.mate !== null ? `${line.mate < 0 ? '−' : ''}M${Math.abs(line.mate)}` : `${shownCp >= 0 ? '+' : '−'}${(Math.abs(shownCp) / 100).toFixed(2)}`;
     }
     status.textContent = 'Stopped';
