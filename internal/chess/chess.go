@@ -76,7 +76,7 @@ func FromFEN(text string) (*Game, error) {
 	if err != nil {
 		return nil, fmt.Errorf("chess: parse FEN: %w", err)
 	}
-	return newGame(notchess.NewGame(opt), fen), nil
+	return newGame(notchess.NewGame(opt), text), nil
 }
 
 // PushUCI applies a move given in UCI long algebraic notation

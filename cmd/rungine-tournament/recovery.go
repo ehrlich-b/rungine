@@ -18,10 +18,9 @@ import (
 )
 
 // Keep recovery flags together so the saved invocation can be replayed verbatim.
-func recoveryFlags() (*string, *bool, *int64, *time.Duration) {
+func recoveryFlags() (*string, *bool, *time.Duration) {
 	return flag.String("state", "", "checkpoint file, saved after every completed game"),
 		flag.Bool("resume", false, "resume --state FILE using its saved tournament arguments"),
-		flag.Int64("seed", 1, "seed for deterministic opening order"),
 		flag.Duration("engine-timeout", time.Minute, "maximum startup handshake or move wait")
 }
 

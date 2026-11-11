@@ -94,7 +94,7 @@ func TestLiveTournamentResume(t *testing.T) {
 	}
 	state, liveDir := filepath.Join(dir, "state.json"), filepath.Join(dir, "live")
 	for _, args := range [][]string{
-		{"--engine", "A=" + engine, "--engine", "B=" + engine, "--games", "1", "--max-plies", "2", "--state", state, "--live-dir", liveDir},
+		{"--engine", "A=" + engine, "--engine", "B=" + engine, "--games", "1", "--pair-mode=false", "--max-plies", "2", "--state", state, "--live-dir", liveDir},
 		{"--resume", "--state", state},
 	} {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)

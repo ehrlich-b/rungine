@@ -9,7 +9,6 @@ import (
 	"flag"
 	"fmt"
 	"math"
-	"math/rand"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -42,7 +41,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	statePath, resume, seed, engineTimeout := recoveryFlags()
+	statePath, resume, engineTimeout := recoveryFlags()
 	var engines stringList
 	flag.Var(&engines, "engine", "engine spec, repeatable: name=path or just path")
 	games := flag.Int("games", 10, "games per pair (match/gauntlet) or cycles (round-robin)")
@@ -100,7 +99,6 @@ func run() error {
 		fmt.Fprintf(os.Stderr, "loaded %d openings\n", len(openings))
 	}
 
-	rand.New(rand.NewSource(*seed)).Shuffle(len(openings), func(i, j int) { openings[i], openings[j] = openings[j], openings[i] })
 	cfg := tournament.SchedulerConfig{
 		MaxMoveTime: *engineTimeout,
 		Concurrency: *concurrency,
@@ -171,6 +169,11 @@ func run() error {
 		}
 	}
 
+	recovery, err := newRecovery(*statePath, *resume, args)
+	if err != nil {
+		return err
+	}
+
 	var feed *live.Feed
 	if *liveDir != "" {
 		if *resume {
@@ -188,10 +191,6 @@ func run() error {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	recovery, err := newRecovery(*statePath, *resume, args)
-	if err != nil {
-		return err
-	}
 	if sprtConfig != nil {
 		if err := recovery.configureSPRT(*sprtConfig, specs[0].Name, func(r tournament.SPRTResult) {
 			fmt.Fprintf(os.Stderr, "SPRT: %s (LLR=%.3f, bounds [%.3f, %.3f])\n",

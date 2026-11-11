@@ -124,7 +124,7 @@ func open(dir string, cfg tournament.SchedulerConfig, resume bool) (*Feed, error
 	if err != nil {
 		return nil, err
 	}
-	if len(entries) != 0 {
+	if !resume && len(entries) != 0 {
 		return nil, errors.New("live directory must be empty; use a new directory for each tournament")
 	}
 	f := &Feed{dir: dir, cfg: cfg, games: make(map[int]Summary)}
