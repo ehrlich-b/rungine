@@ -77,7 +77,7 @@ def pgn_bytes(path):
     if len(data) > MAX_PGN_BYTES:
         raise ValueError("PGN exceeds 192 KiB")
     text = data.decode("utf-8")
-    if text.lstrip().startswith(("{", "[\"")) or path.suffix.lower() == ".json":
+    if text.lstrip().startswith("[\"") or path.suffix.lower() == ".json":
         raise ValueError("JSON/portable strength is not a PGN move source; supply PGN output")
     structure = without_comments(text)
     tags = list(TAG.finditer(structure))

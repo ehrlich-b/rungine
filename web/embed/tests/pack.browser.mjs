@@ -116,6 +116,19 @@ try {
   await viewer.getByRole('button', { name: 'Pause', exact: true }).click();
   // Exercise real HTTP Content-Encoding; fetch must expose decoded bytes.
   assert.equal((await load('gzip')).gameId, 'game-1');
+  // A successful admission clears an explicit seek from the prior game.
+  await viewer.evaluate(el => { el.ply = 3; });
+  await page.waitForFunction(() => document.querySelector('rungine-viewer').shadowRoot.querySelector('.viewer').dataset.ply === '3');
+  await page.evaluate(async () => {
+    const viewer = document.querySelector('rungine-viewer');
+    await viewer.loadPack(await fetch('/pack/manifest.json'), path => fetch(`/pack/${path}`),
+      { runId: 'replay-α', gameId: 'game-2' });
+  });
+  await page.waitForFunction(() => {
+    const state = document.querySelector('rungine-viewer').shadowRoot.querySelector('.viewer');
+    return state.dataset.gameId === 'game-2';
+  });
+  assert.equal((await snapshot()).ply, '0');
   // A slow older archive cannot overwrite a newer direct PGN load.
   await page.evaluate(async () => {
     const manifest = await (await fetch('/pack/manifest.json')).json();

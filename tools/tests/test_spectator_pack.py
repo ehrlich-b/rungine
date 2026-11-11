@@ -84,6 +84,7 @@ class PackTests(unittest.TestCase):
         data = original.read_bytes()
         comment = b'{ Analyst quotation:\n[Event "quoted event"]\n[Extra "quoted tag"]\n}\n'
         variants = [
+            comment + data,
             data.replace(b"1. f3", b"1. f3 " + comment),
             data.replace(b'[Site', comment + b'[Site'),
             data.replace(b'NGN rating screen, 10+0.1', b'NGN { ; \\"quoted\\" }')
