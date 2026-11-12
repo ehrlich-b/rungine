@@ -18,7 +18,12 @@
   let playing = $state(false);
   let width = $state(400);
   let height = $state(400);
-  let compact = $derived(host.hasAttribute('compact'));
+  let compact = $state(host.hasAttribute('compact'));
+  $effect(() => {
+    const observer = new MutationObserver(() => { compact = host.hasAttribute('compact'); });
+    observer.observe(host, { attributes: true, attributeFilter: ['compact'] });
+    return () => observer.disconnect();
+  });
   let list = $state<HTMLDivElement>();
   let fen = $derived(game ? (ply ? game.history[ply - 1].after : game.start) : '');
   let live = $derived($line?.fen === fen ? $line : null);
@@ -204,7 +209,7 @@
       <span class="count" aria-live="off">{ply} / {game.history.length}</span>
     </nav>
     <div class="river"><River scores={riverScores} {ply} total={game.history.length} onSeek={go}/></div>
-    <div class="move-list" bind:this={list}><AnalysisMoves {tab} limit={host.hasAttribute('compact') ? 24 : undefined} onSelect={(id) => go(id === 'root' ? 0 : Number(id))} /></div>
+    <div class="move-list" bind:this={list}><AnalysisMoves {tab} limit={compact ? 24 : undefined} onSelect={(id) => go(id === 'root' ? 0 : Number(id))} /></div>
   {:else}<p role="status">No game loaded.</p>{/if}
 </div>
 
