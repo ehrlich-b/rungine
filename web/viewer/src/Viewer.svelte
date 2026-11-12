@@ -18,8 +18,9 @@
   let playing = $state(false);
   let width = $state(400);
   let height = $state(400);
-  let compact = $state(host.hasAttribute('compact'));
+  let compact = $state(false);
   $effect(() => {
+    compact = host.hasAttribute('compact');
     const observer = new MutationObserver(() => { compact = host.hasAttribute('compact'); });
     observer.observe(host, { attributes: true, attributeFilter: ['compact'] });
     return () => observer.disconnect();

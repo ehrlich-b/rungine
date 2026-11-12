@@ -146,8 +146,9 @@ class RungineViewer extends HTMLElement {
       const admitted = await readPack(manifest, loadFile, selection);
       if (revision !== this.loadRevision) throw new PackAdmissionError('superseded', selection ?? admitted.selected, 'A newer load replaced this request');
       this.value = admitted.selected.pgn;
-      this.seek.set({ ply: 0 });
-      this.source.set({ pgn: this.value, src: '', admitted });
+      const source: ViewerSource = { pgn: this.value, src: '', admitted };
+      this.seek.set({ ply: 0, source });
+      this.source.set(source);
       return admitted;
     } catch (error) {
       const problem = error instanceof PackAdmissionError ? error : new PackAdmissionError('load', selection ?? null, error);
