@@ -22,7 +22,7 @@ let instanceCount = 0;
 
 /** A standalone, storage-free PGN viewer. URL fetches use ordinary browser CORS. */
 class RungineViewer extends HTMLElement {
-  static observedAttributes = ['pgn', 'src'];
+  static observedAttributes = ['pgn', 'src', 'orientation'];
   private source = writable<ViewerSource>({ pgn: '', src: '' });
   private seek = writable<ViewerSeek>({ ply: 0, source: get(this.source) });
   private line = writable<(EngineLine & { fen: string }) | null>(null);
@@ -47,7 +47,8 @@ class RungineViewer extends HTMLElement {
     this.mountViewer();
   }
   disconnectedCallback() { this.loadRevision++; if (this.app) { unmount(this.app); this.app = undefined; } }
-  attributeChangedCallback() { this.update(); }
+  attributeChangedCallback(name: string) { if (name === 'orientation') this.dispatchEvent(new Event('rungine-orientation')); else this.update(); }
+  goto(ply: number) { this.ply = Math.max(0, Math.floor(ply)); }
   private update() { this.loadRevision++; this.source.set({ pgn: this.pgn, src: this.getAttribute('src') ?? '' }); }
   private mountViewer() {
     if (!this.app) flushSync(() => {

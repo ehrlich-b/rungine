@@ -1,0 +1,6 @@
+[Event "Both castling wings from FEN"]
+[SetUp "1"]
+[FEN "r3k2r/3p1p2/8/8/8/8/3P1P2/R3K2R w KQkq - 0 1"]
+[Result "*"]
+
+1. O-O-O (1. O-O O-O) O-O-O (1... O-O) *

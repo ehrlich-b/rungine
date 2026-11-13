@@ -1,9 +1,10 @@
 <script lang="ts">
   import type { parseGame } from './pgn';
-  let { scores, ply, total, onSeek }: { scores: ReturnType<typeof parseGame>['scores']; ply:number; total:number; onSeek:(ply:number)=>void } = $props();
+  let { scores, ply, total, onSeek, points = false }: { scores: ReturnType<typeof parseGame>['scores']; ply:number; total:number; onSeek:(ply:number)=>void; points?:boolean } = $props();
   let hasScores = $derived(scores.some(Boolean));
   function y(point: NonNullable<typeof scores[number]>) {
-    const cp = point.mate !== null ? ((point.mateWinner ? point.mateWinner === 'b' : point.mate < 0) ? -1000 : 1000) : point.cp!;
+    if (point.mate !== null) return (point.mateWinner ? point.mateWinner === 'b' : point.mate < 0) ? 100 : 0;
+    const cp = point.cp!;
     return 50 - Math.tanh(cp / 200) * 42;
   }
   // Fixed compressed scale: y = 50 - 42*tanh(cp/200), independent of the game maximum.
@@ -28,7 +29,7 @@
 </script>
 
 <div class="timeline" class:scored={hasScores}>
-  <label for="seek"><span>Evaluation</span><span class="score-label" aria-label="Game evaluation"><span>Game</span><strong data-eval>{scores[ply] ? label(scores[ply]!) : '—'}</strong></span></label>
+  <label for="seek"><span>Evaluation</span><span class="score-label" aria-label="Game evaluation"><span>Game</span><strong data-eval={scores[ply] ? true : undefined}>{scores[ply] ? label(scores[ply]!) : '—'}</strong></span></label>
   <div class="track" class:graph={hasScores} class:empty={!hasScores} bind:clientWidth={trackWidth} bind:clientHeight={trackHeight}>
     {#if hasScores}
       <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
@@ -41,6 +42,11 @@
         <line class="cursor" x1={ply/Math.max(1,total)*1000} x2={ply/Math.max(1,total)*1000} y1="0" y2="100"/>
         {#if scores[ply]}<ellipse class="head" cx={ply/Math.max(1,total)*1000} cy={y(scores[ply]!)} rx={4*1000/Math.max(1,trackWidth)} ry={4*100/Math.max(1,trackHeight)}/>{/if}
       </svg>
+      {#if points}
+        {#each scores as point,i}{#if point}
+          <button class="graph-point" tabindex="-1" aria-label={`Move ${i}: ${label(point)}`} style:--x={`${i/Math.max(1,total)*100}%`} style:--y={`${y(point)}%`} onclick={()=>onSeek(i)}></button>
+        {/if}{/each}
+      {/if}
     {:else}<span class="no-evals">No game evaluations</span>{/if}
     <input id="seek" type="range" min="0" max={total} value={ply} aria-label={hasScores?'Scrub evaluation':'Seek position'} aria-valuetext={`Move ${ply} of ${total}`} oninput={e=>onSeek(Number(e.currentTarget.value))}/>
   </div>
@@ -51,6 +57,9 @@
   .timeline{display:flex;align-items:center;gap:12px;height:100%;min-height:20px;border-top:1px solid var(--border);color:var(--text-muted);font:10px ui-monospace,monospace;}
   label,output{white-space:nowrap} label{display:grid;gap:2px;min-width:78px} .score-label{display:flex;gap:8px;align-items:baseline}.score-label strong{color:var(--text-primary);font-size:12px;font-variant-numeric:tabular-nums} .track{flex:1;min-width:0;height:100%;position:relative}
   input{width:100%;height:100%;margin:0;accent-color:var(--signal,var(--accent));cursor:ew-resize;touch-action:none}
+  .graph-point{position:absolute;z-index:2;left:clamp(4px,var(--x),calc(100% - 4px));top:clamp(4px,var(--y),calc(100% - 4px));transform:translate(-50%,-50%);width:6px;height:6px;min-width:0;min-height:0;border:0;border-radius:50%;padding:0;background:var(--accent);cursor:pointer}
+  .graph-point:after{content:"";position:absolute;inset:-3px}
+  .graph-point:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
   .graph{color:var(--accent);background:linear-gradient(180deg,var(--surface-2),transparent);overflow:hidden}
   svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
   .track input{position:absolute;inset:0;opacity:0}

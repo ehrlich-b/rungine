@@ -1,6 +1,7 @@
 import { parseInfo, type EngineLine } from '../../../frontend/src/lib/engineInfo';
 
 declare const ngnWorkerSource: string;
+declare const ngnSIMD: string;
 type Viewer = HTMLElement & { previewing:boolean; analysis: (EngineLine & { fen: string }) | null };
 const viewer = document.querySelector<Viewer>('rungine-viewer')!;
 const button = document.querySelector<HTMLButtonElement>('#analyze')!;
@@ -11,6 +12,7 @@ const pv = document.querySelector<HTMLElement>('#pv')!;
 const panel = document.querySelector<HTMLElement>('#engine')!;
 const workerURL = URL.createObjectURL(new Blob([ngnWorkerSource], {type:'text/javascript'}));
 let modulePromise: Promise<WebAssembly.Module> | undefined;
+const simdModule = WebAssembly.compile(Uint8Array.from(atob(ngnSIMD), c => c.charCodeAt(0)));
 let worker: Worker | undefined;
 let generation = 0, active = true, visibleMoves = 8;
 let fen = viewer.shadowRoot?.querySelector<HTMLElement>('[data-fen]')?.dataset.fen || '';
@@ -74,7 +76,7 @@ async function search() {
   const job = generation, position = fen;
   status.textContent = 'Starting…';
   try {
-    const compiled = await module();
+    const [compiled, simd] = await Promise.all([module(), simdModule]);
     if (job !== generation || !active) return;
     const current = worker = new Worker(workerURL);
     const fail = () => {
@@ -95,7 +97,7 @@ async function search() {
         if (data === 'bestmove 0000') status.textContent = 'Game over';
       }
     };
-    current.postMessage({module:compiled});
+    current.postMessage({module:compiled, simd});
   } catch {
     if (job !== generation) return;
     cancel(); clear(); active = false; button.textContent = 'Analyze';

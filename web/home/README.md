@@ -10,9 +10,10 @@ nice -n 10 python3 web/home/build.py --with-engine
 nice -n 10 python3 -m http.server 8000 --bind 127.0.0.1 --directory web/home/dist
 ```
 
-Open `http://127.0.0.1:8000/`. The home page stays below 200,000 bytes;
-**Analyze** opens `analyze.html` inside the current frame and starts the shown position. Both pages carry the
-two checked-in NGN games. Their URL fragment records the game ID and mainline
+Open `http://127.0.0.1:8000/`. The home gallery stays below 1,200,000 bytes;
+**Analyze** opens `analyze.html` inside the current frame and starts the shown position. Both pages carry all 320 screen games, including losses, with original annotations.
+The inline Games panel filters by opponent, result and color and shows eight rows with +N more.
+The two original game links remain valid. Their URL fragment records the game ID and mainline
 ply, for example `#game=black-marlin&ply=40`. **Games** returns to that position.
 Without `--with-engine`, the builder produces the viewer page without its
 Analyze link. Generated pages are ignored by Git and are reproducible from source.
@@ -20,7 +21,8 @@ Analyze link. Generated pages are ignored by Git and are reproducible from sourc
 The Analyze page is limited to 7,000,000 bytes. It embeds gzip-compressed,
 base64-encoded Wasm, the matching Go runtime, and a blob worker's source.
 `DecompressionStream('gzip')` decodes the engine in the page. The page compiles
-it once and sends the compiled module to each worker. The page also supervises
+it once and sends the compiled module and its embedded SIMD module to each worker.
+The worker binds the SIMD bridge to the Go memory before starting the engine. The page also supervises
 searches, terminating a worker on stop or a new position, in keeping with the
 browser adapter's production cancellation policy. Generation IDs reject old
 messages. Position changes clear the score, PV and arrow immediately; the viewer

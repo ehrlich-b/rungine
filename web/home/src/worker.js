@@ -4,7 +4,11 @@ onmessage = async ({data}) => {
   try {
     if (data.module) {
       const go = new Go();
+      const bridge = await createNGNSIMDBridge();
+      go.importObject.ngnsimd = bridge.exports;
       const instance = await WebAssembly.instantiate(data.module, go.importObject);
+      const kernels = await WebAssembly.instantiate(data.simd, {env:{memory:instance.exports.mem}});
+      bridge.bind(kernels.exports);
       go.run(instance).catch(error => postMessage({error:String(error)}));
       ngnCooperative(false);
       postMessage({ready:true});

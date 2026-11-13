@@ -10,7 +10,7 @@ const require = createRequire(new URL('../../../frontend/package.json', import.m
 const { chromium } = require('@playwright/test');
 const output=resolve('../evidence/redesign'); await mkdir(output,{recursive:true});
 assert((await readFile('web/viewer/rungine-viewer.js')).length<200_000);
-assert((await readFile('web/home/dist/index.html')).length<200_000);
+assert((await readFile('web/home/dist/index.html')).length<=1_200_000);
 assert((await readFile('web/home/dist/analyze.html')).length<=7_000_000);
 const pages=new Map(await Promise.all(['index.html','analyze.html'].map(async n=>[n,await readFile('web/home/dist/'+n)])));
 const server=createServer((req,res)=>{

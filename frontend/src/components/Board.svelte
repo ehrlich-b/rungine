@@ -286,6 +286,7 @@
             class:selected={isSelected}
             class:legal-target={isTarget}
             data-square={sq}
+            aria-label={`${showCoords && f === fileOrder[0] ? `${8-r} ` : ""}${showCoords && r === rankOrder[7] ? `${String.fromCharCode(97+f)} ` : ""}${sq}: ${piece ?? "empty"}`}
             tabindex={onSquareClick || onMove ? 0 : -1}
             disabled={!onSquareClick && !onMove}
             onclick={() => onSquareClick?.(sq)}
@@ -310,10 +311,10 @@
               </span>
             {/if}
             {#if showCoords && f === fileOrder[0]}
-              <span class="rank-label">{8 - r}</span>
+              <span class="rank-label" aria-hidden="true">{8 - r}</span>
             {/if}
             {#if showCoords && r === rankOrder[7]}
-              <span class="file-label">{String.fromCharCode(97 + f)}</span>
+              <span class="file-label" aria-hidden="true">{String.fromCharCode(97 + f)}</span>
             {/if}
           </button>
         {/each}
