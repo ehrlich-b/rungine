@@ -56,7 +56,14 @@ if args.spectator_pack:
     games = []
 options = ''.join(f'<option value="{html.escape(game["id"], quote=True)}">'
                   f'{html.escape(game["label"])}</option>' for game in aliases)
-data = base64.b64encode(gzip.compress(json.dumps({'games': games, 'aliases': aliases}, ensure_ascii=True, separators=(',', ':')).encode(), mtime=0)).decode()
+def encode(games):
+    return base64.b64encode(gzip.compress(json.dumps({'games': games, 'aliases': aliases}, ensure_ascii=True, separators=(',', ':')).encode(), mtime=0)).decode()
+
+# Replay keeps metadata inline and loads the full annotated corpus on selection.
+# Analysis embeds the corpus so its opaque-origin frame remains self-contained.
+data = encode(games)
+replay_data = encode([{key: value for key, value in game.items() if key != 'pgn'} for game in games])
+(out / 'gallery.js').write_text('window.ngnGalleryData=' + json.dumps(data) + ';\n')
 initial = aliases[0]
 style = (root / 'web/home/src/home.css').read_text()
 app = inline((root / 'web/home/src/home.js').read_text())
@@ -69,10 +76,10 @@ def page(engine=False, payload='', runtime=''):
     return f'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NGN {'analysis' if engine else 'games'}</title><link rel="icon" href="data:,"><style>{style}</style></head>
 <body><main class="{'analysis' if engine else 'replay'}"><nav aria-label="Game"><label for="game">{'Game' if args.spectator_pack else 'NGN'}</label><select id="game" aria-label="Game">{options}</select><button id="browse" aria-expanded="false" aria-controls="gallery">Games · 320</button>{link}</nav><div class="identity"><span>{'ANALYSIS' if engine else 'REPLAY'} / NGN</span><h1><span id="player">{html.escape(initial.get("white", "NGN"))}</span> <em>×</em> <span id="rival">{html.escape(initial.get("black", initial["label"]))}</span></h1></div><section id="gallery" hidden aria-label="Game gallery"><h2>Results</h2><table><thead><tr><th>Opponent</th><th>W</th><th>D</th><th>L</th></tr></thead><tbody id="summary"></tbody></table><div class="filters"><label>Opponent<select id="opponent"><option value="">All</option></select></label><label>Result<select id="result"><option value="">All</option><option>Win</option><option>Draw</option><option>Loss</option></select></label><label>Color<select id="color"><option value="">All</option><option>White</option><option>Black</option></select></label></div><h2>Games <span id="count">320</span></h2><div id="list"></div><button id="more" hidden></button></section><rungine-viewer compact><template>{escape(initial['pgn'])}</template></rungine-viewer>{engine_panel}</main>
-<script>{bundle}</script><script id="gallery-data" type="application/octet-stream">{data}</script><script>{app}</script>{embedded}</body></html>\n'''
+<script>{bundle}</script><script id="gallery-data" type="application/octet-stream">{data if engine else replay_data}</script><script>{app}</script>{embedded}</body></html>\n'''
 
 index = page()
-assert len(index.encode()) <= (200_000 if args.spectator_pack else 1_200_000), 'Home page exceeds its size budget'
+assert len(index.encode()) < 200_000, 'Home replay exceeds its 200 KB budget'
 (out / 'index.html').write_text(index)
 print(f'index.html: {len(index.encode())} bytes')
 if args.with_engine:

@@ -10,8 +10,10 @@ nice -n 10 python3 web/home/build.py --with-engine
 nice -n 10 python3 -m http.server 8000 --bind 127.0.0.1 --directory web/home/dist
 ```
 
-Open `http://127.0.0.1:8000/`. The home gallery stays below 1,200,000 bytes;
-**Analyze** opens `analyze.html` inside the current frame and starts the shown position. Both pages carry all 320 screen games, including losses, with original annotations.
+Open `http://127.0.0.1:8000/`. The replay page stays below 200,000 bytes and loads annotated gallery PGNs from
+its companion `gallery.js` on selection; keep both files together. The analysis
+page embeds every game and the engine for standalone use;
+**Analyze** opens `analyze.html` inside the current frame and starts the shown position. Both pages offer all 320 screen games, including losses, with original annotations.
 The inline Games panel filters by opponent, result and color and shows eight rows with +N more.
 The two original game links remain valid. Their URL fragment records the game ID and mainline
 ply, for example `#game=black-marlin&ply=40`. **Games** returns to that position.

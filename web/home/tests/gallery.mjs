@@ -12,13 +12,16 @@ const output=resolve("../evidence");await mkdir(output,{recursive:true});
 const pages=new Map(await Promise.all(["index.html","analyze.html"].map(async n=>[n,await readFile("web/home/dist/"+n,"utf8")])));
 const index=JSON.parse(await readFile("web/games/ngn-screen-2026-10-19/index.json","utf8"));
 const texts=(await readFile("web/games/ngn-screen-2026-10-19/games.pgn","utf8")).split(/(?=^\[Event )/m).map(s=>s.trim()).filter(Boolean);
+const galleryAsset=await readFile('web/home/dist/gallery.js','utf8');
+const corpus=JSON.parse(gunzipSync(Buffer.from(JSON.parse(galleryAsset.slice('window.ngnGalleryData='.length).trim().replace(/;$/, '')),'base64')));
 for(const html of pages.values()){
  const encoded=html.match(/<script id="gallery-data" type="application\/octet-stream">([^<]+)<\/script>/)[1];
  const data=JSON.parse(gunzipSync(Buffer.from(encoded,"base64")));
  assert.equal(data.games.length,320);
- for(const [i,g] of data.games.entries()){assert.equal(g.id,index[i].id);assert.equal(g.pgn,texts[i]);assert.equal(g.result,index[i].result);}
+ for(const [i,g] of data.games.entries()){assert.equal(g.id,index[i].id);assert.equal(g.pgn ?? corpus.games[i].pgn,texts[i]);assert.equal(g.result,index[i].result);}
 }
 const server=createServer((req,res)=>{
+ if(req.url==='/gallery.js'){res.setHeader('Content-Type','text/javascript');res.end(galleryAsset);return;}
  res.setHeader("Content-Type","text/html");
  if(req.url==="/parent")res.end(`<link rel="icon" href="data:,"><style>html,body{margin:0}iframe{border:0;width:100vw;height:100vh}</style><iframe sandbox="allow-scripts allow-popups" src="/analyze.html#game=Berserk+12-00-black&ply=10"></iframe>`);
  else {const html=pages.get(req.url.split("?")[0].slice(1));res.statusCode=html?200:404;res.end(html||"Missing");}
@@ -27,6 +30,28 @@ await new Promise(r=>server.listen(0,"127.0.0.1",r));const origin=`http://127.0.
 const report={games:320,pgnBytesPreserved:true,errors:[],dialogs:[],external:[],cases:[]};
 const browser=await chromium.launch({headless:true});
 try{
+ // Replay loads annotated games from its companion script even in an opaque frame.
+ const replay=await browser.newPage();
+ replay.on('pageerror',e=>report.errors.push(String(e)));
+ await replay.goto(origin+'/parent');
+ const replayFrame=replay.frameLocator('iframe');
+ await replayFrame.locator('body').evaluate(()=>location.href='index.html#game=Berserk+12-00-black&ply=10');
+ const replayViewer=replayFrame.locator('rungine-viewer');
+ await replayViewer.locator('[data-ply="10"]').waitFor();
+ assert.equal(await replayFrame.locator('body').evaluate(()=>self.origin),'null');
+ assert.equal(await replayFrame.locator('body').evaluate(()=>window.gallery.games.length),320);
+ const replayChess=new Chess();replayChess.loadPgn(texts[index.findIndex(g=>g.id==='Berserk 12-00-black')]);
+ assert.equal(await replayViewer.locator('[data-fen]').getAttribute('data-fen'),replayChess.history({verbose:true})[9].after);
+ // Selecting a second game uses the same loaded corpus and preserves every annotation.
+ const replayId=index[0].id;
+ await replayFrame.locator('#game').selectOption(replayId);
+ await replayViewer.locator('[data-ply="0"]').waitFor();
+ assert.equal(await replayViewer.evaluate(el=>el.pgn),texts[0]);
+ await replayViewer.getByRole('button',{name:'Next move',exact:true}).click();
+ assert.match(await replayFrame.locator('#destination').getAttribute('href'),/ply=1/);
+ assert.equal(await replayFrame.locator('script[src="gallery.js"]').count(),1);
+ report.replay={opaqueOrigin:true,deepLink:true,annotatedPGNs:true,corpusRequests:1};
+ await replay.close();
  for(const width of [390,1440]){
   const page=await browser.newPage({viewport:{width,height:900},reducedMotion:"reduce",colorScheme:"light"});
   page.on("pageerror",e=>report.errors.push(String(e)));page.on("dialog",d=>{report.dialogs.push(d.type());d.dismiss()});

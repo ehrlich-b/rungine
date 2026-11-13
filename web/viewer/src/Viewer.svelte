@@ -202,6 +202,9 @@
   const orient = () => { flipped = host.getAttribute('orientation') === 'black'; };
   $effect(() => { orient(); host.addEventListener('rungine-goto', goto); host.addEventListener('rungine-orientation', orient); return () => { host.removeEventListener('rungine-goto', goto); host.removeEventListener('rungine-orientation', orient); }; });
   function key(event: KeyboardEvent) {
+    // Native form controls keep their own navigation and editing keys.
+    if (event.defaultPrevented || (event.target instanceof Element &&
+      event.target.closest('input, select, textarea, [contenteditable]:not([contenteditable="false"])'))) return;
     if (!game) return;
     const node = game.tab.nodes[current], siblings = node.parentId ? game.tab.nodes[node.parentId].children : [];
     const index = siblings.indexOf(current);

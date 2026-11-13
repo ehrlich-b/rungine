@@ -5952,7 +5952,7 @@ function kf(t, e) {
     e.host.removeEventListener("rungine-goto", yt), e.host.removeEventListener("rungine-orientation", T);
   }));
   function O(k) {
-    if (!a(o)) return;
+    if (k.defaultPrevented || k.target instanceof Element && k.target.closest('input, select, textarea, [contenteditable]:not([contenteditable="false"])') || !a(o)) return;
     const N = a(o).tab.nodes[a(v)], P = N.parentId ? a(o).tab.nodes[N.parentId].children : [], G = P.indexOf(a(v));
     if (k.key === "ArrowLeft") je(N.parentId ?? "root");
     else if (k.key === "ArrowRight") je(a(o).tab.mainline[a(v)] ?? a(v));

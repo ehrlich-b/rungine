@@ -1,7 +1,24 @@
 (async () => {
-const bytes = Uint8Array.from(atob(document.querySelector('#gallery-data').textContent.trim()), c => c.charCodeAt(0));
-const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
-const {games: gallery, aliases} = JSON.parse(await new Response(stream).text());
+async function unpack(encoded) {
+  const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return JSON.parse(await new Response(stream).text());
+}
+const {games: gallery, aliases} = await unpack(document.querySelector('#gallery-data').textContent.trim());
+let corpus;
+function loadCorpus() {
+  if (!corpus) corpus = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'gallery.js';
+    script.onload = resolve;
+    script.onerror = () => reject(new Error('Unable to load game'));
+    document.head.append(script);
+  }).then(async () => {
+    const full = await unpack(window.ngnGalleryData);
+    for (const [index, game] of gallery.entries()) game.pgn = full.games[index].pgn;
+  }).catch(error => { corpus = null; throw error; });
+  return corpus;
+}
 const games = [...aliases, ...gallery];
 const viewer = document.querySelector('rungine-viewer');
 const selector = document.querySelector('#game');
@@ -45,18 +62,28 @@ function updateLinks() {
   if (destination) destination.hash = fragment.toString();
   if (location.hash.slice(1) !== fragment.toString()) location.replace('#' + fragment);
 }
-function choose(id, ply=0) {
-  selected = games.find(game => game.id === id) || games[0];
+let selection = 0, choosing = false;
+async function choose(id, ply=0) {
+  const request = ++selection;
+  choosing = true;
+  const game = games.find(game => game.id === id) || games[0];
+  if (!game.pgn) {
+    try { await loadCorpus(); }
+    catch { if (request === selection) { choosing = false; document.querySelector('#rival').textContent = 'Unable to load game'; } return; }
+    if (request !== selection) return;
+  }
+  selected = game;
   selector.value = selected.id;
   document.querySelector('#player').textContent = selected.white || 'NGN';
   document.querySelector('#rival').textContent = selected.black || selected.label;
   viewer.pgn = selected.pgn;
   viewer.ply = Number.isFinite(ply) ? Math.max(0, Math.floor(ply)) : 0;
+  choosing = false;
   renderGallery();
 }
 viewer.addEventListener('rungine-position', ({detail}) => {
   currentPly = detail.ply;
-  updateLinks();
+  if (!choosing) updateLinks();
 });
 selector.addEventListener('change', () => choose(selector.value));
 function fromFragment() {

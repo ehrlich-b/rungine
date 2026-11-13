@@ -37,7 +37,7 @@ elif mode == 'build':
     subprocess.run(['python3', 'web/home/build.py', '--with-engine'], check=True)
     paths = [root / 'web/home/dist' / name for name in ['index.html', 'analyze.html']]
     first = [path.read_bytes() for path in paths]
-    assert len(first[0]) <= 1_200_000 and len(first[1]) <= 7_000_000
+    assert len(first[0]) < 200_000 and len(first[1]) <= 7_000_000
     html = first[1].decode()
     match = re.search(r'<script id="ngn-wasm" type="application/octet-stream">([A-Za-z0-9+/=]+)</script>', html)
     assert match
