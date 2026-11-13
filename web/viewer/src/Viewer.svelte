@@ -246,7 +246,7 @@
       <button aria-label="Flip board" onclick={() => { flipped = !flipped; }}>↕</button>
       <span class="count" aria-live="off">{ply} / {game.history.length}</span>
     </nav>
-    <div class="river"><River scores={riverScores} points={!compact} ply={mainPly >= 0 ? mainPly : 0} total={game.history.length} onSeek={go}/></div>
+    <div class="river"><River scores={riverScores} points={!compact} showEmptyScore={compact || Object.values(engineScores).some(Boolean)} ply={mainPly >= 0 ? mainPly : 0} total={game.history.length} onSeek={go}/></div>
     <div class="move-list" bind:this={list}><AnalysisMoves {tab} limit={compact ? 24 : undefined} annotations={game.annotations} onSelect={select} /></div>
   {:else}<p role="status">No game loaded.</p>{/if}
 </div>

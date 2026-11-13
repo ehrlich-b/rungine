@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { parseGame } from './pgn';
-  let { scores, ply, total, onSeek, points = false }: { scores: ReturnType<typeof parseGame>['scores']; ply:number; total:number; onSeek:(ply:number)=>void; points?:boolean } = $props();
+  let { scores, ply, total, onSeek, points = false, showEmptyScore = true }: { scores: ReturnType<typeof parseGame>['scores']; ply:number; total:number; onSeek:(ply:number)=>void; points?:boolean; showEmptyScore?:boolean } = $props();
   let hasScores = $derived(scores.some(Boolean));
   function y(point: NonNullable<typeof scores[number]>) {
     if (point.mate !== null) return (point.mateWinner ? point.mateWinner === 'b' : point.mate < 0) ? 100 : 0;
@@ -29,7 +29,7 @@
 </script>
 
 <div class="timeline" class:scored={hasScores}>
-  <label for="seek"><span>Evaluation</span><span class="score-label" aria-label="Game evaluation"><span>Game</span><strong data-eval={scores[ply] ? true : undefined}>{scores[ply] ? label(scores[ply]!) : '—'}</strong></span></label>
+  <label for="seek"><span>Evaluation</span><span class="score-label" aria-label="Game evaluation"><span>Game</span><strong data-eval={scores[ply] || showEmptyScore ? true : undefined}>{scores[ply] ? label(scores[ply]!) : '—'}</strong></span></label>
   <div class="track" class:graph={hasScores} class:empty={!hasScores} bind:clientWidth={trackWidth} bind:clientHeight={trackHeight}>
     {#if hasScores}
       <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
