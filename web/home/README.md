@@ -58,3 +58,58 @@ plies match it and that the annotations match the corpus. The game river uses
 these recorded evaluations; the separately labelled Engine now score retains
 its depth when stopped. The unannotated Berserk game explicitly says that it
 has no game evaluations.
+
+To replace the default examples with an offline spectator pack:
+
+```sh
+python3 tools/spectator_pack.py \
+  --game web/examples/ngn/ngn-vs-black-marlin.pgn tools/tests/fixtures/black-marlin.json \
+  --game web/examples/ngn/ngn-vs-berserk.pgn tools/tests/fixtures/berserk.json \
+  --sources web/examples/ngn/SOURCES.json --output /path/to/new-pack
+python3 web/home/build.py --spectator-pack /path/to/new-pack
+```
+
+The builder uses the shared pack admission rules, checks each PGN's hash and
+parses every game before writing the page. Pack paths must remain inside the
+pack directory. Game identities include both run and source game IDs. All games
+and recognized provenance are embedded as escaped text; the page needs no pack
+files, runner, storage or requests after loading. `--with-engine` can also be
+used with a pack. The existing 200,000 byte home and 7,000,000 byte analysis
+limits still apply; an oversized home page fails without replacing the output.
+Without `--spectator-pack`, the original annotated examples and options remain.
+
+Bounded pack and offline browser regression check:
+
+```sh
+PLAYWRIGHT_BROWSERS_PATH=/work/cache/ms-playwright nice -n 10 python3 web/home/tests/pack.py
+```
+
+To prepare a standalone preview of both authentic games without building or
+starting an engine, from the repository root:
+
+```sh
+nice -n 10 python3 web/home/prepare_preview.py --output /path/to/preview
+```
+
+This rebuilds the existing local preview destination, `web/home/dist/index.html`
+(the `http://127.0.0.1:8000/` preview above). It also retains a standalone
+`index.html`, the exact pack, input hashes, `PREVIEW.txt` with the rebuild command,
+and `SHA256SUMS` in the requested directory outside the checkout. It does not
+change any installed preview or desktop state. Packs show both recorded player
+names in the selector and heading; the built-in gallery keeps its existing labels.
+
+The viewer-only sandbox regression builds this artifact, selects both authentic
+games, compares their terminal FENs with the independent Go oracle, restores a
+ply-40 bookmark for each, and checks an Alice–Bob pack. It serves the parent and
+page with `text/html` without a charset or CORS headers, plus `nosniff`, in an
+`allow-scripts allow-popups` frame. It asserts that only the parent and page are
+requested, and captures the compact 0/1/8/24/25-ply states at 390 and 1440 pixels:
+
+```sh
+GOMAXPROCS=2 GOFLAGS=-p=2 PLAYWRIGHT_BROWSERS_PATH=/work/cache/ms-playwright \
+  TMPDIR=/path/to/short/tmp HOME_EVIDENCE=/path/to/evidence \
+  nice -n 10 node web/home/tests/sandbox.mjs --pack
+```
+
+Use a short writable temporary directory for Chromium's Unix socket paths.
+Evidence, including `home-pack.json` and `pack-states/`, stays outside the checkout.

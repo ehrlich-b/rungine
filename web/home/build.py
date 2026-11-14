@@ -3,6 +3,7 @@
 import argparse
 import base64
 import gzip
+import html
 import json
 from pathlib import Path
 import subprocess
@@ -10,6 +11,7 @@ import subprocess
 root = Path(__file__).resolve().parents[2]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--with-engine', action='store_true')
+parser.add_argument('--spectator-pack', type=Path, help='validated spectator pack directory to embed')
 args = parser.parse_args()
 out = root / 'web/home/dist'
 out.mkdir(parents=True, exist_ok=True)
@@ -20,14 +22,27 @@ def run(*command):
 def inline(text):
     return text.replace('</script', r'<\/script')
 
-run('frontend/node_modules/.bin/svelte-check', '--tsconfig', 'web/viewer/tsconfig.json')
-run('npm', 'run', 'build:viewer', '--prefix', 'frontend')
-bundle = inline((root / 'web/viewer/rungine-viewer.js').read_text())
 games = [{'id': game_id, 'label': label, 'pgn': (root / 'web/examples/ngn' / filename).read_text()}
          for game_id, label, filename in [
              ('black-marlin', 'Black Marlin 9.0', 'ngn-vs-black-marlin-annotated.pgn'),
              ('berserk', 'Berserk 12', 'ngn-vs-berserk.pgn')]]
+if args.spectator_pack:
+    validator = subprocess.check_output([
+        'frontend/node_modules/.bin/esbuild', 'web/home/pack.ts', '--bundle',
+        '--platform=node', '--format=esm',
+        '--alias:chess.js=./frontend/node_modules/chess.js/dist/esm/chess.js',
+    ], cwd=root, text=True)
+    result = subprocess.run(['node', '--input-type=module', '-', str(args.spectator_pack.resolve())],
+                            input=validator, cwd=root, text=True, capture_output=True)
+    if result.returncode:
+        parser.exit(1, result.stderr)
+    games = json.loads(result.stdout)
 data = json.dumps(games, ensure_ascii=True).replace('<', r'\u003c')
+options = ''.join(f'<option value="{html.escape(game["id"], quote=True)}">'
+                  f'{html.escape(game["label"])}</option>' for game in games)
+run('frontend/node_modules/.bin/svelte-check', '--tsconfig', 'web/viewer/tsconfig.json')
+run('npm', 'run', 'build:viewer', '--prefix', 'frontend')
+bundle = inline((root / 'web/viewer/rungine-viewer.js').read_text())
 style = (root / 'web/home/src/home.css').read_text()
 app = inline((root / 'web/home/src/home.js').read_text())
 
@@ -38,11 +53,12 @@ def page(engine=False, payload='', runtime=''):
     embedded = ('<script id="ngn-wasm" type="application/octet-stream">' + payload + '</script><script>' + runtime + '</script>') if engine else ''
     return f'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NGN {'analysis' if engine else 'games'}</title><link rel="icon" href="data:,"><style>{style}</style></head>
-<body><main class="{'analysis' if engine else 'replay'}"><nav aria-label="Game"><label for="game">NGN</label><select id="game" aria-label="Game"><option value="black-marlin">Black Marlin 9.0</option><option value="berserk">Berserk 12</option></select>{link}</nav><div class="identity"><span>{'ANALYSIS' if engine else 'REPLAY'} / NGN</span><h1>NGN <em>×</em> <span id="rival">Black Marlin 9.0</span></h1></div><rungine-viewer compact></rungine-viewer>{engine_panel}</main>
+<body><main class="{'analysis' if engine else 'replay'}"><nav aria-label="Game"><label for="game">{'Game' if args.spectator_pack else 'NGN'}</label><select id="game" aria-label="Game">{options}</select>{link}</nav><div class="identity"><span>{'ANALYSIS' if engine else 'REPLAY'}{'' if args.spectator_pack else ' / NGN'}</span><h1><span id="player">{html.escape(games[0].get("white", "NGN"))}</span> <em>×</em> <span id="rival">{html.escape(games[0].get("black", games[0]["label"]))}</span></h1></div><rungine-viewer compact></rungine-viewer>{engine_panel}</main>
 <script>{bundle}</script><script>const games={data};{app}</script>{embedded}</body></html>\n'''
 
 index = page()
-assert len(index.encode()) < 200_000, 'Home page exceeds its 200 kB budget'
+if len(index.encode()) >= 200_000:
+    parser.exit(1, 'Home page size exceeds its 200000 byte limit (200 kB)\n')
 (out / 'index.html').write_text(index)
 print(f'index.html: {len(index.encode())} bytes')
 if args.with_engine:
