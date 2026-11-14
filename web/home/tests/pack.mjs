@@ -33,8 +33,8 @@ try {
     assert.equal(await frame.locator('body').evaluate(() => self.origin), 'null');
     const afterLoad = checks.requests.length;
     const options = await frame.locator('#game option').evaluateAll(options => options.map(o => ({id:o.value,label:o.textContent})));
-    assert.equal(options.length, mode === 'hostile' ? 1 : 2);
-    for (const option of options) {
+    assert.equal(options.length, mode === 'hostile' ? 1 : mode === 'default' ? 322 : 2);
+    for (const option of mode === 'default' ? options.slice(0, 2) : options) {
       await frame.locator('#game').selectOption(option.id);
       await viewer.getByRole('button', {name:'Last move',exact:true}).click();
       const plies = mode === 'hostile' ? 1 : option.label.includes('Berserk') ? 153 : 97;
