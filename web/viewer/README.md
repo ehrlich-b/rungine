@@ -169,3 +169,17 @@ The focused river check is `node web/viewer/tests/river.mjs` after building the
 home pages. Add `--record` to capture twenty seconds of sample-game scrubbing
 as VP9. It checks the scale against a +32.87-pawn endpoint, missing scores, gaps,
 source labels, and PGN value/FEN oracles at both widths and themes.
+
+PGN variations, comments and numeric or symbolic annotations remain selectable in
+the move list. Flip board changes orientation; Left/Right follow a line, Up/Down
+select sibling variations, and Home/End seek the mainline boundaries. The public
+`.ply` and `.goto(ply)` setters continue to seek the mainline. Live analysis is
+keyed to the selected FEN, so branches never inherit another position’s score.
+
+Parser and bundle regressions: run `node web/viewer/tests/parser.mjs` and
+`node web/embed/tests/entry-pgn.mjs` from the repository root. The latter covers
+`createViewer`, `load`, and `seek` with CR, LF, and CRLF comments through both
+classic and ESM registration. `tournament-black.pgn` retains the browser
+exporter's exact `1. ... c5 *` output, including its standalone ellipsis.
+Rebuild with `npm run build:viewer --prefix frontend` and
+`npm run build:controller --prefix frontend`; both tracked bundles must reproduce.

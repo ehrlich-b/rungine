@@ -1,0 +1,6 @@
+[Event "Nested lines"]
+[White "A very long white player name"]
+[Black "A very long black player name"]
+[Result "*"]
+
+1. e4 $1 {A <b>safe</b> comment} (1. d4 d5 (1... Nf6 2. c4 (2. Nf3 d5 (2... g6 3. c4 (3. Bf4 Bg7 (3... d5))))) 2. c4) e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 *

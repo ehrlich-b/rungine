@@ -13,3 +13,14 @@
 @media(max-width:700px) and (min-height:401px){nav select,nav a,#analyze{min-height:44px}nav a{display:flex;align-items:center}}
 
 @media(max-height:400px){#engine-label{flex-basis:auto;font-size:10px}#depth{font-size:10px}}
+
+#browse{white-space:nowrap;font-size:12px;padding:8px}#gallery[hidden]{display:none}#gallery{min-width:0;overflow:auto;border-top:2px solid var(--blue);padding:10px;background:var(--panel)}#gallery h2{font-size:13px;margin:4px 0 8px}#gallery table{width:100%;border-collapse:collapse;font-size:11px}#gallery th,#gallery td{border-bottom:1px solid var(--line);padding:4px 2px;text-align:right}#gallery th:first-child,#gallery td:first-child{text-align:left;overflow-wrap:anywhere}#gallery .filters{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:12px 0}#gallery .filters label:first-child{grid-column:1/-1}#gallery label{font-size:11px;font-weight:normal;letter-spacing:0}#gallery label:before{content:none}#gallery select{display:block;width:100%;max-width:100%;padding:6px;font-size:12px}.game{display:flex;flex-direction:column;gap:3px;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);padding:7px 4px;font-size:12px}.game span{overflow-wrap:anywhere}.game span+span{font-size:11px;color:var(--muted)}.game[aria-current=true]{background:var(--blue-bg);box-shadow:inset 2px 0 var(--blue)}#more{font-size:12px;border:0;background:none;color:var(--blue);padding:8px 0}main.gallery-open{grid-template-columns:230px minmax(0,1fr)}main.analysis.gallery-open{grid-template-columns:230px minmax(0,1fr) 200px}main.gallery-open #gallery{grid-column:1;grid-row:3}main.gallery-open rungine-viewer{grid-column:2;grid-row:3}main.gallery-open #engine{grid-column:3;grid-row:3}
+@media(max-height:599px) and (min-width:701px){main.gallery-open #gallery,main.gallery-open rungine-viewer,main.gallery-open #engine{grid-row:2}}
+@media(max-width:700px){nav{gap:8px}nav select{flex:1;max-width:48%}#browse{padding:6px;font-size:11px}body.gallery-open{height:auto;min-height:100dvh;overflow:auto}main.gallery-open,main.analysis.gallery-open{height:auto;min-height:100dvh;grid-template-columns:1fr;grid-template-rows:48px 60px 550px auto auto}main.gallery-open rungine-viewer{grid-column:1;grid-row:3}main.gallery-open #engine{grid-column:1;grid-row:4}main.gallery-open #gallery{grid-column:1;grid-row:5}#gallery .filters{grid-template-columns:2fr 1fr 1fr}#gallery .filters label:first-child{grid-column:auto}}
+
+nav{min-width:0}nav select{flex:1;min-width:0;width:0}main>*{min-width:0}
+
+/* Let game names shrink within the navigation and the identity row. */
+nav>label,nav>a{flex-shrink:0}nav select{flex:1 1 0;width:0;max-width:none}
+.identity{min-width:0}.identity h1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:700px) and (min-height:401px){nav{gap:8px}}

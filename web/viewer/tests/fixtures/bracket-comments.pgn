@@ -1,0 +1,8 @@
+[Event "Comment preservation"]
+
+{Opening
+[diagram]
+[Event "literal <b>text</b>"]
+kept} 1. e4 {After e4
+[diagram]
+kept} e5 *

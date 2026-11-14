@@ -41,12 +41,12 @@
     "engine/ngnn1_kernels.go": "dc5c5780baa12be33e22c5b68a6396e50c9a78215700ab2970f3fd09e7386e9f",
     "engine/ngnn1_kernels_amd64.go": "ea24f0a8c4ec22964c106e1584f58fab3601d1870a56b9b1fbc3309309866638",
     "engine/ngnn1_kernels_amd64.s": "9bfcdbedfe728dc5cb10758544bda74a2ec85102d1295e5ada89d97b4fc00cd0",
-    "engine/ngnn1_kernels_generic.go": "082e3422d87b739d10a04eec3f6c8bdff148157fe01d3a8df3c5e8490fb97d4e",
+    "engine/ngnn1_kernels_generic.go": "b22f0cf69c3e905631c697552347112a2cbbe12d17358fe3b5be7808328ca27d",
     "engine/ngnn3.go": "c9f82cdfdc5659abe05cb5efe369983f1a59370518584c5a373e4bd1f62a4f97",
     "engine/ngnn_compact.go": "885abde48b54f28834081feeb1e206a7e62712dd1f490c38c078c53c6807431a",
     "engine/ngnn_compact_kernels_amd64.go": "f9d9a61e634d6b5e3b7a78ca6f87a0df44dde8a0d0e07f852d50012018029ee4",
     "engine/ngnn_compact_kernels_amd64.s": "f0465fb380e8afce8be6b8ca0b9b242feb8babad4558721b534e9e4c8511c802",
-    "engine/ngnn_compact_kernels_generic.go": "08e5d48afae12b0fd5635c6fb6052e4f2e1a2ef6369610a592bf78d31bb5dc19",
+    "engine/ngnn_compact_kernels_generic.go": "ebb7f6edcc0b59f303e2c133e90fcd917ac3e75d559e2dcf25137e98703b584d",
     "engine/pawn_geometry.go": "0025c2c7b8983735d83ce01e65159d0ba7adc39bd2e2ccfa42c33465d23f3d71",
     "engine/pawn_quiet_history.go": "c9c95d9176863d41f32f71b55fac72b6d0ee072492d9e68b18d3f7a3658608df",
     "engine/piece.go": "27af08e4671928e2904e534dce386914aaf7d143d322437a2f7af2b5ed11ac3c",
@@ -64,12 +64,30 @@
     "engine/worker_evaluator.go": "2773eb8ac10c9f017b9e7d527085ca69264efe70da25fdd083cd485f73543299",
     "go.mod": "93691f7adb3ed0ed7e0ebc88b5aa433707b38f7565373ce0853d6a572ed52d46",
     "internal/history/history.go": "2c7f9599e311e68a96705263f0116a7f43bb6cb8e6947149af42f7e89f7effa4",
-    "internal/sliderray/ray.go": "c4ea0f8e25681cef91fe0f821d857bd6b5de73832957a8cc02b48c70856d57cb"
+    "internal/sliderray/ray.go": "c4ea0f8e25681cef91fe0f821d857bd6b5de73832957a8cc02b48c70856d57cb",
+    "engine/ngnn1_kernels_wasm.go": "3b2f4c40b4a2d6d8d37eb490278e1954172470d182813439cf5a6393859b9dad",
+    "engine/ngnn_compact_kernels_wasm.go": "4778edc80aaa17ea3bca5dc25344ea96344e6210e4e8c7528da77a089b542bef",
+    "simd/kernels.c": "520208c6e31225d1aa1a0ed34f28ba31dfaf9abe0096a25080ebdf64a8e985a9"
   },
   "normalizations": {
     "LICENSES/ODbL-1.0.txt": {
       "upstream_sha256": "607680718977f6f6c9607972afd98f208573f19251315ed1362a8589b51beaf5",
       "change": "Strip trailing spaces and tabs from each line; preserve notice text."
     }
-  }
+  },
+  "patches": [
+    {
+      "path": "patches/0001-wasm-simd128.patch",
+      "sha256": "f280b7b5650d164cce925065bebc7b2d8f7e3fd11fba010c3a1c265f01b44b66",
+      "description": "SIMD128 kernels with Go linear memory imported through synchronous wasmimport trampolines; enable with ngn_simd.",
+      "base_sha256": {
+        "engine/ngnn1_kernels_generic.go": "082e3422d87b739d10a04eec3f6c8bdff148157fe01d3a8df3c5e8490fb97d4e",
+        "engine/ngnn_compact_kernels_generic.go": "08e5d48afae12b0fd5635c6fb6052e4f2e1a2ef6369610a592bf78d31bb5dc19",
+        "engine/ngnn1_kernels_wasm.go": null,
+        "engine/ngnn_compact_kernels_wasm.go": null,
+        "simd/kernels.c": null
+      },
+      "serialization": "Blank context lines omit their optional single-space prefix so the patch passes whitespace gates; git apply accepts this form."
+    }
+  ]
 }

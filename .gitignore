@@ -11,6 +11,7 @@ frontend/package.json.md5
 
 .local-v0/
 frontend/public/engine/ngn.wasm
+frontend/public/engine/ngn-simd.wasm
 frontend/public/engine/wasm_exec.js
 
 # Bytecode from validation utilities.

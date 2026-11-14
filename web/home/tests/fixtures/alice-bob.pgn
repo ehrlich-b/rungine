@@ -1,0 +1,6 @@
+[Event "Player identity regression"]
+[White "Alice"]
+[Black "Bob"]
+[Result "*"]
+
+1. e4 e5 *

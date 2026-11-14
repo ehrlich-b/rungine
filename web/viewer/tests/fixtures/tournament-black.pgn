@@ -1,0 +1,13 @@
+[Event "Rungine tournament"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "1"]
+[White "NGN"]
+[Black "Berserk 12"]
+[Result "*"]
+[Opening "Black to move"]
+[TimeControl "60+0.1"]
+[SetUp "1"]
+[FEN "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"]
+
+1. ... c5 *

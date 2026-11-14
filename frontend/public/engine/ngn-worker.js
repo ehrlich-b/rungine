@@ -3,12 +3,15 @@
 const url = new URL(self.rungineEngineURL || self.location.href);
 const asset = name => new URL(name, url).href;
 if (url.searchParams.has('compute')) {
-  importScripts(asset('wasm_exec.js'));
+  importScripts(asset('wasm_exec.js'), asset('ngn-simd.js'));
   (async () => {
     const go = new Go();
-    const response = await fetch(asset('ngn.wasm'));
-    if (!response.ok) throw new Error(`ngn.wasm: ${response.status}`);
-    const { instance } = await WebAssembly.instantiate(await response.arrayBuffer(), go.importObject);
+    const bytes = await Promise.all(['ngn.wasm', 'ngn-simd.wasm'].map(async name => {
+      const response = await fetch(asset(name));
+      if (!response.ok) throw new Error(`${name}: ${response.status}`);
+      return response.arrayBuffer();
+    }));
+    const instance = await instantiateNGN(go, ...bytes);
     go.run(instance).catch(error => postMessage({ error: String(error) }));
     ngnCooperative(url.searchParams.has('cooperative'));
     postMessage({ ready: true });

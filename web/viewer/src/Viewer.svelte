@@ -11,10 +11,13 @@
   import type { ViewerSeek, ViewerSource } from './index';
   import type { GameEnvelope } from '../../embed/protocol';
   let { source, host, seekRequest, line, changed, preview }: { source: Writable<ViewerSource>; host: HTMLElement; seekRequest: Writable<ViewerSeek>; line: Writable<(EngineLine & { fen: string }) | null>; changed: () => void; preview: Writable<boolean> } = $props();
-  let game = $state<ReturnType<typeof parseGame> | null>(null);
+  let game = $state.raw<ReturnType<typeof parseGame> | null>(null);
   let error = $state('');
   let loading = $state(false);
-  let ply = $state(0);
+  let current = $state('root');
+  let flipped = $state(false);
+  let ply = $derived(game?.depths[current] ?? 0);
+  let mainPly = $derived(game?.mainIds.indexOf(current) ?? -1);
   let playing = $state(false);
   let width = $state(400);
   let height = $state(400);
@@ -26,12 +29,12 @@
     return () => observer.disconnect();
   });
   let list = $state<HTMLDivElement>();
-  let fen = $derived(game ? (ply ? game.history[ply - 1].after : game.start) : '');
+  let fen = $derived(game?.tab.nodes[current]?.fen ?? '');
   let live = $derived($line?.fen === fen ? $line : null);
-  let engineScores = $state<ReturnType<typeof parseGame>['scores']>([]);
+  let engineScores = $state<Record<string, ReturnType<typeof parseGame>['scores'][number]>>({});
   let riverScores = $derived(game?.scores ?? []);
-  let score = $derived(live ? { ...live, mateWinner: null } : (engineScores[ply] ?? riverScores[ply]));
-  let hasEval = $derived(!!live || engineScores.some(Boolean) || riverScores.some(Boolean));
+  let score = $derived(live ? { ...live, mateWinner: null } : (engineScores[current] ?? (mainPly >= 0 ? riverScores[mainPly] : null)));
+  let hasEval = $derived(!!live || Object.values(engineScores).some(Boolean) || riverScores.some(Boolean));
   let motionFrom = $state('');
   let previousFen = '', previousPly = -10;
   let previousGame: typeof game = null;
@@ -42,9 +45,9 @@
       previousFen = nextFen; previousPly = nextPly; previousGame = nextGame;
     });
   });
-  $effect(() => { void game; untrack(() => { engineScores = []; }); });
+  $effect(() => { void game; untrack(() => { engineScores = {}; }); });
   $effect(() => {
-    if (live) { const result = live.mate !== null ? {cp:null,mate:live.mate,mateWinner:null} : {cp:live.cp ?? 0,mate:null,mateWinner:null}; untrack(() => { engineScores[ply] = result; }); }
+    if (live) { const result = live.mate !== null ? {cp:null,mate:live.mate,mateWinner:null} : {cp:live.cp ?? 0,mate:null,mateWinner:null}; untrack(() => { engineScores[current] = result; }); }
   });
   let reducedMotion = $state(false);
   $effect(() => {
@@ -85,10 +88,10 @@
     advance(); const timer=setInterval(advance,850);
     return () => clearInterval(timer);
   });
-  let clock = $derived(game?.clocks[ply]);
-  let elapsed = $derived(game?.times[ply]);
+  let clock = $derived(mainPly >= 0 ? game?.clocks[mainPly] : null);
+  let elapsed = $derived(mainPly >= 0 ? game?.times[mainPly] : null);
   let consumedSeek: ViewerSeek | undefined;
-  let tab = $derived(game ? { ...game.tab, currentId: ply ? String(ply) : 'root' } : null);
+  let tab = $derived(game ? { ...game.tab, currentId: current } : null);
   function measureWidth(node: HTMLElement) {
     let frame = 0;
     const observer = new ResizeObserver(() => {
@@ -103,7 +106,7 @@
   $effect(() => {
     const { pgn, src, admitted, controlled } = $source;
     const abort = new AbortController();
-    untrack(() => { playing = false; game = null; error = ''; ply = 0; loading = !!src; });
+    untrack(() => { playing = false; game = null; error = ''; current = 'root'; loading = !!src; });
     const load = (text: string) => {
       if (abort.signal.aborted) return;
       try { if (text.trim()) game = parseGame(text); }
@@ -144,15 +147,15 @@
   }
   export function play() {
     if (!game) throw new TypeError('No game loaded');
-    if (ply === game.history.length) ply = 0;
+    if (!game.tab.mainline[current]) changePosition('root');
     playing = game.history.length > 0;
   }
   export function pause() { playing = false; }
   $effect(() => {
     if (!playing || !game) return;
     const timer = setInterval(() => {
-      if (game && ply < game.history.length) ply++;
-      if (!game || ply >= game.history.length) playing = false;
+      if (game?.tab.mainline[current]) changePosition(game.tab.mainline[current]);
+      else playing = false;
     }, 700);
     return () => clearInterval(timer);
   });
@@ -175,14 +178,50 @@
     });
     return () => { cancelled = true; };
   });
-  function go(next: number) { playing = false; ply = Math.max(0, Math.min(game?.history.length ?? 0, next)); }
+  function select(id: string) {
+    playing = false;
+    changePosition(id);
+  }
+  function changePosition(id: string) {
+    const target = host.shadowRoot?.activeElement;
+    if (game?.tab.nodes[id]) current = id;
+    // Manual navigation and autoplay can disable the focused control.
+    // Repair focus after the DOM update so arrows still reach us.
+    void tick().then(() => {
+      if (target instanceof HTMLButtonElement && target.disabled) {
+        target.closest<HTMLElement>('.viewer')?.focus({ preventScroll: true });
+      }
+    });
+  }
+  function go(next: number) {
+    const index = Math.max(0, Math.min(game?.history.length ?? 0, Math.floor(next)));
+    select(game?.mainIds[index] ?? 'root');
+  }
+  let lastMain = $derived(game?.mainIds.at(-1) ?? 'root');
+  const goto = (event: Event) => go((event as CustomEvent<number>).detail);
+  const orient = () => { flipped = host.getAttribute('orientation') === 'black'; };
+  $effect(() => { orient(); host.addEventListener('rungine-goto', goto); host.addEventListener('rungine-orientation', orient); return () => { host.removeEventListener('rungine-goto', goto); host.removeEventListener('rungine-orientation', orient); }; });
   function key(event: KeyboardEvent) {
-    const keys: Record<string, number> = { ArrowLeft: ply - 1, ArrowRight: ply + 1, Home: 0, End: game?.history.length ?? 0 };
-    if (event.key in keys) { event.preventDefault(); go(keys[event.key]); }
+    // Native form controls keep their own navigation and editing keys.
+    if (event.defaultPrevented || (event.target instanceof Element &&
+      event.target.closest('input, select, textarea, [contenteditable]:not([contenteditable="false"])'))) return;
+    if (!game) return;
+    const node = game.tab.nodes[current], siblings = node.parentId ? game.tab.nodes[node.parentId].children : [];
+    const index = siblings.indexOf(current);
+    if (event.key === 'ArrowLeft') select(node.parentId ?? 'root');
+    else if (event.key === 'ArrowRight') select(game.tab.mainline[current] ?? current);
+    else if (event.key === 'Home') go(0);
+    else if (event.key === 'End') go(game.history.length);
+    else if (event.key === 'ArrowUp') select(siblings[Math.max(0, index - 1)] ?? current);
+    else if (event.key === 'ArrowDown') select(siblings[Math.min(siblings.length - 1, index + 1)] ?? current);
+    else return;
+    event.preventDefault();
   }
 </script>
 
-<div class="viewer" class:annotated={!!game?.scores.some(Boolean) || !!game?.clocks.some(c => c.w || c.b)} data-fen={fen} data-ply={ply} data-analysis-fen={live ? fen : undefined} data-game-id={($source.controlled?.envelope ?? $source.admitted?.selected)?.gameId} data-run-id={($source.controlled?.envelope ?? $source.admitted?.selected)?.runId} role="group" aria-label="Chess game viewer">
+<!-- The group keeps focus when a playback button becomes disabled. -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<div class="viewer" tabindex="-1" onkeydown={key} class:annotated={!!game?.scores.some(Boolean) || !!game?.clocks.some(c => c.w || c.b)} data-fen={fen} data-ply={ply} data-analysis-fen={live ? fen : undefined} data-game-id={($source.controlled?.envelope ?? $source.admitted?.selected)?.gameId} data-run-id={($source.controlled?.envelope ?? $source.admitted?.selected)?.runId} role="group" aria-label="Chess game viewer">
   {#if loading}<p role="status">Loading game…</p>
   {:else if error}<p role="alert">{error}</p>
   {:else if game && tab}
@@ -190,8 +229,8 @@
     <div class="meta">{[game.headers.Event, game.headers.Date?.includes('?') ? '' : game.headers.Date?.replaceAll('.', '·')].filter(Boolean).join(' · ')}</div>
     <div class="board-area" use:measureWidth>
       <div class="board-row">
-        {#if hasEval}<div class="evaluation" aria-label="Evaluation" title="White's advantage"><EvalBar cp={score?.cp ?? null} mate={score?.mate ?? null} mateWinner={score?.mateWinner ?? null} /></div>{/if}
-        <Board fen={boardFen} motionFrom={ghost ? '' : motionFrom} animateMove={!ghost && !!motionFrom} {checkSquare} {ghost} lastMove={ply ? tab.nodes[String(ply)].uci : null} size={Math.max(compact ? 4 : 12, Math.min(compact ? 80 : 44, (width - (hasEval ? (compact ? 12 : 32) : 0) - 20) / 8, compact ? (height - 2) / 8 : 80))} />
+        {#if hasEval}<div class="evaluation" aria-label="Evaluation" title="White's advantage"><EvalBar {flipped} cp={score?.cp ?? null} mate={score?.mate ?? null} mateWinner={score?.mateWinner ?? null} /></div>{/if}
+        <Board {flipped} fen={boardFen} motionFrom={ghost ? '' : motionFrom} animateMove={!ghost && !!motionFrom} {checkSquare} {ghost} lastMove={tab.nodes[current].uci || null} size={Math.max(compact ? 4 : 12, Math.min(compact ? 80 : 44, (width - (hasEval ? (compact ? 12 : 32) : 0) - 20) / 8, compact ? (height - 2) / 8 : 80))} />
       </div>
     </div>
     {#if clock?.w || clock?.b || elapsed}
@@ -202,15 +241,16 @@
       </div>
     {/if}
     <nav aria-label="Playback">
-      <button onkeydown={key} aria-label="First move" disabled={ply === 0} onclick={() => go(0)}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 4v12M15 4l-7 6 7 6"/></svg></button>
-      <button onkeydown={key} aria-label="Previous move" disabled={ply === 0} onclick={() => go(ply - 1)}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4l-6 6 6 6"/></svg></button>
-      <button onkeydown={key} class="play" aria-label={playing ? 'Pause' : 'Play'} onclick={() => { if (ply === game!.history.length) ply = 0; playing = !playing; }}><svg viewBox="0 0 20 20" aria-hidden="true">{#if playing}<path d="M7 4v12M13 4v12"/>{:else}<path d="M6 3l10 7-10 7Z"/>{/if}</svg>{playing ? 'Pause' : 'Play'}</button>
-      <button onkeydown={key} aria-label="Next move" disabled={ply === game.history.length} onclick={() => go(ply + 1)}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 4l6 6-6 6"/></svg></button>
-      <button onkeydown={key} aria-label="Last move" disabled={ply === game.history.length} onclick={() => go(game!.history.length)}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 4l7 6-7 6M15 4v12"/></svg></button>
+      <button aria-label="First move" disabled={ply === 0} onclick={() => go(0)}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 4v12M15 4l-7 6 7 6"/></svg></button>
+      <button aria-label="Previous move" disabled={ply === 0} onclick={() => select(tab!.nodes[current].parentId ?? 'root')}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4l-6 6 6 6"/></svg></button>
+      <button class="play" aria-label={playing ? 'Pause' : 'Play'} onclick={() => { if (!game!.tab.mainline[current]) changePosition('root'); playing = !playing; }}><svg viewBox="0 0 20 20" aria-hidden="true">{#if playing}<path d="M7 4v12M13 4v12"/>{:else}<path d="M6 3l10 7-10 7Z"/>{/if}</svg>{playing ? 'Pause' : 'Play'}</button>
+      <button aria-label="Next move" disabled={!tab.mainline[current]} onclick={() => select(tab!.mainline[current])}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 4l6 6-6 6"/></svg></button>
+      <button aria-label="Last move" disabled={current === lastMain} onclick={() => go(game!.history.length)}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 4l7 6-7 6M15 4v12"/></svg></button>
+      <button aria-label="Flip board" onclick={() => { flipped = !flipped; }}>↕</button>
       <span class="count" aria-live="off">{ply} / {game.history.length}</span>
     </nav>
-    <div class="river"><River scores={riverScores} {ply} total={game.history.length} onSeek={go}/></div>
-    <div class="move-list" bind:this={list}><AnalysisMoves {tab} limit={compact ? 24 : undefined} onSelect={(id) => go(id === 'root' ? 0 : Number(id))} /></div>
+    <div class="river"><River scores={riverScores} points={!compact} showEmptyScore={compact || Object.values(engineScores).some(Boolean)} ply={mainPly >= 0 ? mainPly : 0} total={game.history.length} onSeek={go}/></div>
+    <div class="move-list" bind:this={list}><AnalysisMoves {tab} limit={compact ? 24 : undefined} annotations={game.annotations} onSelect={select} /></div>
   {:else}<p role="status">No game loaded.</p>{/if}
 </div>
 
@@ -291,6 +331,7 @@
   }
   @media(prefers-reduced-motion:reduce) { :global(*) { animation:none!important; transition:none!important; } }
 
+  @media(max-width:700px) and (min-height:401px) { :global(:host([compact])) nav .play { min-width:44px; padding:0; font-size:0; } }
   .river { height:60px; min-width:0; }
   :global(:host([compact])) .river { grid-column:1 / -1; grid-row:4; height:100%; }
   @media(min-width:701px) and (min-height:401px) {
