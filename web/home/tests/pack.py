@@ -84,12 +84,17 @@ with tempfile.TemporaryDirectory(dir=OUT) as scratch:
     assert page.read_bytes() == before
     report['laterPgnRejection'] = failed.stderr.strip()
     # A valid pack below admission limits can exceed the smaller home budget.
+    build()
+    before = page.read_bytes()
+    gallery = ROOT / 'web/home/dist/gallery.js'
+    gallery_before = gallery.read_bytes()
     pgn.write_text('[White "NGN"]\n[Black "Large"]\n[Result "*"]\n\n1. e4 {' + 'x' * 150_000 + '} *\n')
     large = scratch / 'large'
     package([(pgn, sidecar)], large)
     failed = build(large, ok=False)
     assert failed.returncode and '200000 byte limit' in failed.stderr, failed.stderr
     assert page.read_bytes() == before, 'oversize build must preserve the complete previous output'
+    assert gallery.read_bytes() == gallery_before, 'oversize build must preserve the gallery'
     report['sizeRejection'] = failed.stderr.strip()
     # Bound manifest reads before parsing and reject escaping PGN symlinks.
     manifest_path.write_bytes(b' ' * (1024 * 1024 + 1))

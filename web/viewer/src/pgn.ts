@@ -38,7 +38,7 @@ export function parseGame(pgn: string) {
   const depths: Record<string, number> = { root: 0 };
   // Read tags as tokens, even when movetext follows on the same line.
   // Consume comments whole so bracketed text inside them stays untouched.
-  const tokens = pgn.match(/\{[^}]*\}|;[^\n]*|\[\s*\w+\s+"(?:\\.|[^"\\])*"\s*\]|\(|\)|\$\d+|[^\s(){};$]+/g) ?? [];
+  const tokens = pgn.match(/\{[^}]*\}|;[^\r\n]*|\[\s*\w+\s+"(?:\\.|[^"\\])*"\s*\]|\(|\)|\$\d+|[^\s(){};$]+/g) ?? [];
   let current = 'root', nextId = 0;
   const stack: string[] = [];
   for (let token of tokens) {

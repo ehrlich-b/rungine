@@ -23,6 +23,13 @@ for (const moves of [`{${opening}} 1.e4$1 (1.d4$2 d5$15) e5 *`, `{${opening}} *`
   assert.equal(game.annotations.root.comment, opening);
   if (game.history.length) assert.equal(Object.keys(game.tab.nodes).length, 5);
 }
+for (const newline of ['\r', '\n', '\r\n']) {
+  const game = parseGame(`1. e4 ; comment${newline}e5 *`);
+  assert.equal(game.history.length, 2);
+  assert.equal(game.mainIds.length, 3);
+  assert.equal(game.tab.nodes[game.mainIds[2]].san, 'e5');
+  assert.equal(game.annotations.n1.comment, ' comment');
+}
 const compact = parseGame(await readFile('web/viewer/tests/fixtures/compact.pgn', 'utf8'));
 assert.equal(compact.headers.Event, 'Example');
 assert.deepEqual(Object.values(compact.tab.nodes).map(node => node.san), ['', 'e4', 'd4', 'd5', 'e5']);

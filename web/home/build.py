@@ -63,7 +63,7 @@ def encode(games):
 # Analysis embeds the corpus so its opaque-origin frame remains self-contained.
 data = encode(games)
 replay_data = encode([{key: value for key, value in game.items() if key != 'pgn'} for game in games])
-(out / 'gallery.js').write_text('window.ngnGalleryData=' + json.dumps(data) + ';\n')
+gallery = 'window.ngnGalleryData=' + json.dumps(data) + ';\n'
 initial = aliases[0]
 style = (root / 'web/home/src/home.css').read_text()
 app = inline((root / 'web/home/src/home.js').read_text())
@@ -81,8 +81,6 @@ def page(engine=False, payload='', runtime=''):
 index = page()
 if len(index.encode()) >= 200_000:
     parser.exit(1, 'Home page size exceeds its 200000 byte limit (200 kB)\n')
-(out / 'index.html').write_text(index)
-print(f'index.html: {len(index.encode())} bytes')
 if args.with_engine:
     run('bash', 'scripts/build-ngn.sh')
     run('frontend/node_modules/.bin/esbuild', 'web/home/src/engine.ts', '--bundle', '--format=iife',
@@ -94,5 +92,10 @@ if args.with_engine:
     runtime += (out / 'engine.js').read_text()
     analyze = page(True, payload, inline(runtime))
     assert len(analyze.encode()) <= 7_000_000, 'Analyze page exceeds 7 MB'
+# Publish the linked assets only after every requested page passes its budget.
+(out / 'gallery.js').write_text(gallery)
+(out / 'index.html').write_text(index)
+print(f'index.html: {len(index.encode())} bytes')
+if args.with_engine:
     (out / 'analyze.html').write_text(analyze)
     print(f'ngn.wasm: {len(wasm)} bytes; gzip: {len(compressed)} bytes; analyze.html: {len(analyze.encode())} bytes')
