@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
+import shutil
 
 ROOT = Path.cwd()
 OUT = Path(os.environ.get('LONG_PACK_EVIDENCE', ROOT.parent / 'evidence/long-pack')).resolve()
@@ -26,8 +28,11 @@ for i, text in enumerate(texts):
     pgn.write_text(text + '\n')
     sidecar.write_text(json.dumps({'runId': 'ngn-screen-2026-10-19', 'sourceGameId': tags['GameId']}))
     pairs.extend(['--game', str(pgn), str(sidecar)])
-pack = OUT / 'pack'
+scratch = ROOT.parent / 'scratch'
+scratch.mkdir(exist_ok=True)
+pack = Path(tempfile.mkdtemp(prefix='long-pack-', dir=scratch)) / 'pack'
 subprocess.run([sys.executable, 'tools/spectator_pack.py', *pairs, '--output', str(pack)], check=True)
+shutil.copytree(pack, OUT / 'pack', dirs_exist_ok=True)
 # Execute the production builder through `index = page()`. The remaining code
 # builds NGN, which is not needed to test replay geometry and is host-restricted.
 builder = Path(os.environ.get('HOME_BUILDER_ROOT', ROOT)) / 'web/home/build.py'
