@@ -37,7 +37,8 @@
     evalMate: number | null;
   };
 
-  let browserLine = $state<EngineLine | null>(null);
+  let browserLines = $state<EngineLine[]>([]);
+  let browserLine = $derived(browserLines[0] ?? null);
   let liveWhite = $state<EngineInfo | null>(null);
   let liveBlack = $state<EngineInfo | null>(null);
   let unsubs: Array<() => void> = [];
@@ -262,7 +263,7 @@
   }
 
   let boardArrows = $derived.by<Arrow[]>(() => {
-    if (browserLine?.pv[0]) { const arrow = uciToArrow(browserLine.pv[0], 'var(--accent)'); return arrow ? [arrow] : []; }
+    if (browserLines.length) return browserLines.flatMap((line, i) => { const arrow = uciToArrow(line.pv[0], 'var(--accent)', i === 0 ? 1 : 0.65); return arrow ? [arrow] : []; });
     if (!showArrows) return [];
     // Only meaningful while the game is live: at the latest ply with no result yet.
     if (currentPly !== totalPlies) return [];
@@ -399,7 +400,7 @@
     </div>
 
     <div class="right-rail">
-    <BrowserAnalysis fen={position} onLine={(value) => browserLine=value} />
+    <BrowserAnalysis fen={position} onLines={(value) => browserLines=value} />
     <div class="move-list" bind:this={moveList}>
       <div
         class="move ply-zero"

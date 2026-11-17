@@ -12,7 +12,7 @@
   import { returnToGame } from '../lib/gameSource';
 
   const desktop = Boolean((window as any).go?.main?.App);
-  let browserLine = $state<EngineLine | null>(null);
+  let browserLines = $state<EngineLine[]>([]);
   let selected = $state<string | null>(null), legalMoves = $state<string[]>([]), error = $state('');
   let fenDraft = $state(STARTING_FEN), pgnDraft = $state(''), importOpen = $state(false);
   let previewLine = $state<string[] | null>(null);
@@ -34,7 +34,7 @@
   let node = $derived(tab?.nodes[tab.currentId]);
   let path = $derived(tab ? pathTo(tab) : []);
   let moves = $derived(path.map((item) => item.uci));
-  let previewArrows = $derived.by<Arrow[]>(() => { const move = previewLine?.[0] ?? browserLine?.pv[0]; const arrow = move ? uciToArrow(move, 'var(--accent)', 1) : null; return arrow ? [arrow] : []; });
+  let previewArrows = $derived.by<Arrow[]>(() => { const candidates = previewLine ? [previewLine[0]] : browserLines.map(line => line.pv[0]); return candidates.flatMap((move, i) => { const arrow = uciToArrow(move, 'var(--accent)', i === 0 ? 1 : 0.65); return arrow ? [arrow] : []; }); });
   let shownFen = $derived(previewIndex > 0 ? previewFens[previewIndex] ?? node?.fen : node?.fen);
   let shownMove = $derived(previewIndex > 0 ? previewLine?.[previewIndex - 1] ?? null : node?.uci || null);
 
@@ -161,7 +161,7 @@
         {#if previewLine}<div class="preview"><button aria-label="Previous preview move" onclick={() => previewIndex=Math.max(0,previewIndex-1)}>←</button><span>{previewIndex}/{previewLine.length}</span><button aria-label="Next preview move" onclick={() => previewIndex=Math.min(previewFens.length-1,previewIndex+1)}>→</button><button onclick={clearPreview}>Back</button></div>{/if}
         <div class="under-board"><button onclick={() => updateTab((t)=>({...t,currentId:'root'}))}>Start</button><code>{node.fen}</code></div>
       </div>
-      <div class="side-column"><div class="move-card"><AnalysisMoves {tab} onSelect={(id) => updateTab((t)=>({...t,currentId:id}))} /></div>{#if !desktop}<BrowserAnalysis fen={shownFen ?? node.fen} onLine={(value) => { browserLine=value; evaluation=value; }} />{:else}{#key tab.id}<AnalysisEngines fen={node.fen} rootFen={tab.rootFen} {moves} analysisKey={tab.id} onKeepLine={keepLine} onPreviewLine={setPreview} onEvaluation={(value) => evaluation=value} />{/key}{/if}</div>
+      <div class="side-column"><div class="move-card"><AnalysisMoves {tab} onSelect={(id) => updateTab((t)=>({...t,currentId:id}))} /></div>{#if !desktop}<BrowserAnalysis fen={shownFen ?? node.fen} onLines={(value) => { browserLines=value; evaluation=value[0] ?? null; }} />{:else}{#key tab.id}<AnalysisEngines fen={node.fen} rootFen={tab.rootFen} {moves} analysisKey={tab.id} onKeepLine={keepLine} onPreviewLine={setPreview} onEvaluation={(value) => evaluation=value} />{/key}{/if}</div>
     </div>
   {/if}
   {#if promotion}<div class="promotion" role="group" aria-label="Promote"><div>{#each promotion.moves as move}<button onclick={() => { const chosen=move; promotion=null; queueMove(chosen); }}>{({q:'Queen',r:'Rook',b:'Bishop',n:'Knight'} as Record<string,string>)[move[4]]}</button>{/each}<button onclick={() => promotion=null}>Cancel</button></div></div>{/if}

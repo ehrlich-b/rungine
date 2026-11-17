@@ -2,8 +2,10 @@
 
 Open `/#/analyze`, load a FEN or PGN, and press **Analyze**. The same toggle
 is available beside a replay board. ngn evaluates the position currently shown;
-its first move appears as a board arrow, its principal variation as SAN, and
-its score from White's perspective. Move navigation and switching analysis
+choose **Lines** (1, 3, 5 or 8) for ranked candidate lines in SAN and their
+board arrows. The evaluation bar follows rank one from White's perspective.
+Only complete rounds at the same depth are shown; changing the position or line
+count clears the previous results immediately. Move navigation and switching analysis
 workspaces cancel the previous search. Toggle off to stop immediately.
 
 ## Build and run
