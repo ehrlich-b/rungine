@@ -44,6 +44,14 @@ build` also requires the Wails v2 CLI and its platform dependencies. See
 
 Avoid real-engine checks on battery; stored replays and browser mocks cover UI changes.
 
+## Verification scoreboard
+
+Run `python3 scripts/scoreboard.py --json ../rungine-scoreboard.json` with
+Python 3, Go 1.25+, Node.js and Clang with the WebAssembly linker installed.
+The report includes six verification groups, asset sizes and page wiring.
+Set `PLAYWRIGHT_BROWSERS_PATH` to an installed browser cache for the Chromium
+smoke, or pass `--skip-browser`. Pass `--measure-wasm` to sample WASM speed.
+
 ## Local data
 
 Engine registrations and tournament history are stored in `~/.rungine`. Set `RUNGINE_DATA_DIR` to use a separate directory for manual testing. Analysis tabs are stored in the desktop WebView's local storage. PGN exports use the native save dialog.
