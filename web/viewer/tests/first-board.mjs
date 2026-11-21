@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { extname, resolve, sep } from 'node:path';
+import { extname, join, relative, resolve, sep } from 'node:path';
+import { tmpdir } from 'node:os';
 import { parseArgs } from 'node:util';
 
 const require = createRequire(new URL('../../../frontend/package.json', import.meta.url));
@@ -41,8 +42,10 @@ let failed = false;
 let browserTmp;
 const previousTmpdir = process.env.TMPDIR;
 try {
-  // Chromium's Unix socket must fit even when the caller has a long TMPDIR.
-  browserTmp = await mkdtemp('/work/cache/rungine-first-board-');
+  // A relative path can keep Chromium's Unix socket within its length limit.
+  const tempRoot = tmpdir();
+  const relativeTempRoot = relative(root, tempRoot) || '.';
+  browserTmp = await mkdtemp(join(relativeTempRoot.length < tempRoot.length ? relativeTempRoot : tempRoot, 'fb-'));
   process.env.TMPDIR = browserTmp;
   for (const name of browsers) {
     const executable = engines[name].executablePath();
@@ -80,7 +83,9 @@ try {
           result.samplesMs.push(ms);
         } finally { await context.close(); }
       }
-      result.medianMs = [...result.samplesMs].sort((a, b) => a - b)[Math.floor(samples / 2)];
+      const sorted = [...result.samplesMs].sort((a, b) => a - b);
+      const middle = Math.floor(samples / 2);
+      result.medianMs = samples % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
       result.status = 'passed';
     } catch (error) {
       result.error = String(error);
