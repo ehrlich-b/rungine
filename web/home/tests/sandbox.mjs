@@ -214,9 +214,15 @@ try {
   await page.waitForTimeout(150);
   assert.equal(await frame.locator('#score').textContent(),stop.score);
   assert.equal(await frame.locator('#depth').textContent(),stop.depth);
-  // Cold restarts, stop during initialization and game switches cancel old jobs.
-  await frame.locator('#analyze').click();
-  await frame.locator('#analyze').click();
+  // Stop in the same browser task as restart, before any worker can answer.
+  const startup = await frame.locator('#analyze').evaluate(button => {
+    const status = document.querySelector('#status');
+    button.click();
+    const starting = status.textContent;
+    button.click();
+    return {starting, stopped: status.textContent};
+  });
+  assert.deepEqual(startup,{starting:'Starting…',stopped:'Stopped'});
   await page.waitForTimeout(100);
   assert.equal(await frame.locator('#score').textContent(),'—');
   await frame.locator('#analyze').click();
