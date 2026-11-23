@@ -5,11 +5,11 @@ if (process.argv.includes('--pack')) {
 }
 // Real NGN, no service or engine mocks, in the desk's opaque-origin frame.
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { Chess } from '../../../frontend/node_modules/chess.js/dist/esm/chess.js';
+import { assertGalleryResponse, observeAnalysis, sandbox, serveHome, watchPage } from './sandbox-support.mjs';
 const require = createRequire(new URL('../../../frontend/package.json', import.meta.url));
 const { chromium } = require('@playwright/test');
 const layout = process.argv.includes('--layout');
@@ -18,29 +18,14 @@ assert(!output.startsWith(process.cwd() + '/'), 'evidence belongs outside checko
 await mkdir(output, {recursive:true});
 const scratch = resolve('../scratch/video');
 await mkdir(scratch, {recursive:true});
-const pages = new Map(await Promise.all(['index.html','analyze.html'].map(async name => [name,await readFile('web/home/dist/'+name)])));
-const sandbox = 'allow-scripts allow-popups';
-const server = createServer((request,response) => {
-  response.setHeader('Content-Type','text/html');
-  response.setHeader('Cache-Control','no-store');
-  response.setHeader('X-Content-Type-Options','nosniff');
-  if (request.url === '/parent.html') response.end(`<link rel="icon" href="data:,"><style>html,body{margin:0}iframe{display:block;border:0;width:100vw;height:100vh}</style><iframe sandbox="${sandbox}" src="/index.html#game=black-marlin&ply=40"></iframe>`);
-  else if (pages.has(request.url.slice(1))) response.end(pages.get(request.url.slice(1)));
-  else { response.statusCode=404; response.end('Missing'); }
-});
-await new Promise(done => server.listen(0,'127.0.0.1',done));
-const origin = `http://127.0.0.1:${server.address().port}`;
-const browser = await chromium.launch({headless:true});
-const report = {sandbox,chromium:browser.version(),errors:[],dialogs:[],requests:[],checks:[],screenshots:[]};
-function watch(page) {
-  page.on('pageerror',error=>report.errors.push(String(error)));
-  page.on('console',message=>{if(message.type()==='error')report.errors.push(message.text());});
-  page.on('dialog',dialog=>{report.dialogs.push(dialog.type());dialog.dismiss();});
-  page.on('request',request=>{if(/^https?:/.test(request.url()))report.requests.push(request.url());});
-}
+const parent = '<link rel="icon" href="data:,"><style>html,body{margin:0}iframe{display:block;border:0;width:100vw;height:100vh}</style>' +
+  `<iframe sandbox="${sandbox}" src="/index.html#game=black-marlin&ply=40"></iframe>`;
+const {server, origin} = await serveHome('/parent.html', parent);
+let browser;
+const report = {sandbox,errors:[],consoleErrors:[],dialogs:[],requests:[],http404s:[],checks:[],journeys:[],screenshots:[]};
 const frameOf = page => page.frameLocator('iframe');
 async function open(page) {
-  watch(page);
+  watchPage(page, report);
   await page.goto(origin+'/parent.html');
   let frame=frameOf(page);
   await frame.locator('rungine-viewer [data-ply="40"]').waitFor();
@@ -65,12 +50,95 @@ async function waitLine(frame,fen) {
     const viewer=document.querySelector('rungine-viewer');
     const board=viewer.shadowRoot.querySelector('[data-fen]');
     const engine=document.querySelector('#engine');
-    return {fen:engine.dataset.fen,boardFen:board.dataset.fen,analysisFen:board.dataset.analysisFen,score:document.querySelector('#score').textContent,pv:document.querySelector('#pv').textContent,preview:viewer.shadowRoot.querySelector('[data-ghost]')?.dataset.ghost};
+    return {fen:engine.dataset.fen,boardFen:board.dataset.fen,analysisFen:board.dataset.analysisFen,score:document.querySelector('#score').textContent,pv:document.querySelector('#pv span')?.textContent,preview:viewer.shadowRoot.querySelector('[data-ghost]')?.dataset.ghost};
   });
   assert.equal(result.fen,fen); assert.equal(result.boardFen,fen); assert.equal(result.analysisFen,fen);
   assert.match(result.score,/^[+−]\d+\.\d\d$|^−?M\d+$/);
   assert(result.pv.length>0); assert(result.preview?.startsWith(fen), 'PV preview belongs to the shown position');
+  const position = new Chess(fen);
+  for (const san of result.pv.split(' ')) position.move(san, {strict: true});
   return result;
+}
+
+async function galleryJourney(width, id, pgn, history) {
+  const context = await browser.newContext({viewport: {width, height: 900}});
+  try {
+    await observeAnalysis(context);
+    const page = await context.newPage();
+    watchPage(page, report);
+    await page.goto(origin + '/parent.html');
+    const frame = frameOf(page);
+    const body = frame.locator('body');
+    const viewer = frame.locator('rungine-viewer');
+    const board = viewer.locator('[data-fen]');
+    const browse = frame.getByRole('button', {name: 'Games · 320', exact: true});
+    const row = frame.locator(`.game[data-game-id="${id}"]`);
+    const destination = frame.locator('#destination');
+    const nextMove = viewer.getByRole('button', {name: 'Next move', exact: true});
+    const galleryURL = origin + '/gallery.js';
+    const ply = 10;
+    const fen = history[ply - 1].after;
+    const resumedFen = history[ply].after;
+    const url = (file, move) => origin + '/' + file +
+      '#' + new URLSearchParams({game: id, ply: String(move)});
+
+    assert.equal(await body.evaluate(() => self.origin), 'null');
+    await browse.click();
+    await row.waitFor();
+    assert.equal(await frame.locator('#count').innerText(), '320');
+    const corpusResponse = page.waitForResponse(galleryURL);
+    await row.click();
+    await assertGalleryResponse(corpusResponse);
+    await viewer.locator('[data-ply="0"]').waitFor();
+    assert.equal(await viewer.evaluate(el => el.pgn), pgn);
+    assert.equal(await frame.locator('#game').inputValue(), id);
+    assert.equal(await row.getAttribute('aria-current'), 'true');
+    await browse.click();
+    await viewer.locator(`button[data-node-fen="${fen}"]`).click();
+    assert.equal(await board.getAttribute('data-ply'), String(ply));
+    assert.equal(await board.getAttribute('data-fen'), fen);
+    assert.equal(await destination.getAttribute('href'), url('analyze.html', ply));
+    const requestsBeforeAnalyze = report.requests.length;
+    await frame.getByRole('link', {name: 'Analyze', exact: true}).click();
+    await frame.getByRole('button', {name: 'Stop', exact: true}).waitFor();
+    assert.equal(await body.evaluate(() => self.origin), 'null');
+    assert.equal(await frame.locator('#game').inputValue(), id);
+    assert.equal(await destination.getAttribute('href'), url('index.html', ply));
+    const line = await waitLine(frame, fen);
+    assert.deepEqual(report.requests.slice(requestsBeforeAnalyze), [url('analyze.html', ply).split('#')[0]]);
+
+    await frame.getByRole('button', {name: 'Stop', exact: true}).click();
+    assert.equal(await frame.locator('#status').innerText(), 'Stopped');
+    const stoppedScore = await frame.locator('#score').innerText();
+    assert.match(stoppedScore, /^[+−]\d+\.\d\d$|^−?M\d+$/);
+    assert.equal(await frame.locator('#engine').getAttribute('data-fen'), fen);
+    await nextMove.click();
+    assert.equal(await board.getAttribute('data-fen'), resumedFen);
+    assert.equal(await frame.locator('#status').innerText(), 'Ready');
+    assert.equal(await frame.locator('#engine').getAttribute('data-fen'), null);
+    assert.equal(await frame.locator('#score').innerText(), '—');
+    assert.equal(await frame.locator('#pv').innerText(), '');
+    const stale = await body.evaluate(() => window.staleAnalysis);
+    assert.deepEqual(stale, []);
+
+    assert.equal(await destination.getAttribute('href'), url('index.html', ply + 1));
+    const replayCorpusResponse = page.waitForResponse(galleryURL);
+    await frame.getByRole('link', {name: 'Games', exact: true}).click();
+    await assertGalleryResponse(replayCorpusResponse);
+    await viewer.locator(`[data-ply="${ply + 1}"][data-fen="${resumedFen}"]`).waitFor();
+    assert.equal(await frame.locator('#game').inputValue(), id);
+    assert.equal(await viewer.evaluate(el => el.pgn), pgn);
+    assert.equal(await body.evaluate(() => self.origin), 'null');
+    assert.equal(page.url(), origin + '/parent.html');
+    await nextMove.click();
+    assert.equal(await board.getAttribute('data-fen'), history[ply + 1].after);
+    await browse.click();
+    assert.equal(await row.getAttribute('aria-current'), 'true');
+    report.journeys.push({width, game: id, ply, ...line, stoppedScore, resumedPly: ply + 1,
+      resumedFen, replayPly: ply + 2, galleryResponses: 2, stale, opaqueOrigin: true});
+  } finally {
+    await context.close();
+  }
 }
 async function bounds(frame,width,height) {
   const dimensions=await frame.locator('body').evaluate(el=>({width:innerWidth,height:innerHeight,scrollWidth:el.scrollWidth,scrollHeight:el.scrollHeight}));
@@ -85,8 +153,11 @@ async function bounds(frame,width,height) {
   return {...dimensions,color};
 }
 try {
+ browser = await chromium.launch({headless:true});
+ report.chromium = browser.version();
  if (!layout) {
   const context=await browser.newContext({viewport:{width:960,height:600},recordVideo:{dir:scratch,size:{width:960,height:600}}});
+  await observeAnalysis(context);
   await context.addInitScript(() => {
     const define = customElements.define.bind(customElements);
     customElements.define = (name, cls, options) => {
@@ -109,19 +180,10 @@ try {
   const requestsAtLoad=report.requests.length;
   assert.equal(await frame.locator('#destination').getAttribute('href'),origin+'/index.html#game=black-marlin&ply=40');
   await frame.locator('body').evaluate(() => {
-    window.analysisObservations={stale:[],clears:[]};
+    window.analysisClears=[];
     const viewer=document.querySelector('rungine-viewer');
-    const observe=()=>{
-      const board=viewer.shadowRoot.querySelector('[data-fen]');
-      const shown=document.querySelector('#engine').dataset.fen;
-      if(shown && (shown!==board.dataset.fen || shown!==board.dataset.analysisFen))window.analysisObservations.stale.push({shown,board:board.dataset.fen,analysis:board.dataset.analysisFen});
-      const preview=viewer.shadowRoot.querySelector('[data-ghost]')?.dataset.ghost;
-      if(preview && !preview.startsWith(board.dataset.fen))window.analysisObservations.stale.push({preview,board:board.dataset.fen});
-    };
-    new MutationObserver(observe).observe(document.body,{subtree:true,childList:true,attributes:true,characterData:true});
-    new MutationObserver(observe).observe(viewer.shadowRoot,{subtree:true,childList:true,attributes:true,characterData:true});
     viewer.addEventListener('rungine-position',()=>{
-      window.analysisObservations.clears.push({score:document.querySelector('#score').textContent,fen:document.querySelector('#engine').dataset.fen||null});
+      window.analysisClears.push({score:document.querySelector('#score').textContent,fen:document.querySelector('#engine').dataset.fen||null});
     });
   });
   const pgn=await readFile('web/examples/ngn/ngn-vs-black-marlin.pgn','utf8');
@@ -163,7 +225,7 @@ try {
   const start=new Chess().fen();
   await waitLine(frame,start);
   await frame.locator('#analyze').click();
-  const observations=await frame.locator('body').evaluate(()=>window.analysisObservations);
+  const observations=await frame.locator('body').evaluate(()=>({stale:window.staleAnalysis,clears:window.analysisClears}));
   assert.deepEqual(observations.stale,[]);
   assert(observations.clears.length>=4);
   for(const clear of observations.clears)assert.deepEqual(clear,{score:'—',fen:null});
@@ -178,6 +240,14 @@ try {
   const video=page.video();
   await context.close();await video.saveAs(resolve(output,'analyze.webm'));
   report.video='analyze.webm';
+
+  const id = 'Berserk 12-00-black';
+  const corpus = await readFile('web/games/ngn-screen-2026-10-19/games.pgn', 'utf8');
+  const screenPgn = corpus.split(/(?=^\[Event )/m).find(pgn => pgn.includes(`[GameId "${id}"]`)).trim();
+  const screenGame = new Chess();
+  screenGame.loadPgn(screenPgn);
+  const screenHistory = screenGame.history({verbose: true});
+  for (const width of [390, 1440]) await galleryJourney(width, id, screenPgn, screenHistory);
  } else {
   const long=await readFile('web/viewer/tests/fixtures/long.pgn','utf8');
   const chess=new Chess();chess.loadPgn(long);const moves=chess.history();
@@ -209,7 +279,9 @@ try {
     await context.close();
   }
  }
- assert.deepEqual(report.errors,[]);assert.deepEqual(report.dialogs,[]);
+ assert.deepEqual(report.errors,[]);assert.deepEqual(report.consoleErrors,[]);
+ assert.deepEqual(report.dialogs,[]);assert.deepEqual(report.http404s,[]);
+ assert(report.requests.every(url => new URL(url).origin === origin), 'requests stay on loopback');
  await writeFile(resolve(output,layout?'home-layout.json':'home-engine.json'),JSON.stringify(report,null,2)+'\n');
  console.log(JSON.stringify(report,null,2));
-} finally {await browser.close();await new Promise(done=>server.close(done));}
+} finally {await browser?.close();await new Promise(done=>server.close(done));}

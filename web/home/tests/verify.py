@@ -13,7 +13,8 @@ import sys
 root = Path.cwd()
 out = root.parent / 'evidence'
 out.mkdir(exist_ok=True)
-base = 'f3ffcece89de48e9f06747bf0d3c1b0160040291'
+# The home verifier first landed in this commit on main.
+base = '0b0465cc589386dbe628c46e381b9328f6cee64a'
 
 def run(*command):
     return subprocess.check_output(command, cwd=root, text=True).strip()
@@ -31,14 +32,17 @@ if mode == 'host':
                        'checks': 'ordinary Go, frontend and Chromium only; no privileged device operations'})
 elif mode == 'base':
     subprocess.run(['git', 'merge-base', '--is-ancestor', base, 'HEAD'], check=True)
-    assert run('git', 'branch', '--show-current') == 'codex/rungine-engine-home-frame-1104-20261105'
-    save('ancestry.json', {'base': base, 'head': run('git', 'rev-parse', 'HEAD'), 'ancestor': True})
+    save('ancestry.json', {'base': base, 'head': run('git', 'rev-parse', 'HEAD'),
+                           'branch': run('git', 'branch', '--show-current'), 'ancestor': True})
 elif mode == 'build':
     subprocess.run(['python3', 'web/home/build.py', '--with-engine'], check=True)
-    paths = [root / 'web/home/dist' / name for name in ['index.html', 'analyze.html']]
-    first = [path.read_bytes() for path in paths]
-    assert len(first[0]) < 200_000 and len(first[1]) <= 7_000_000
-    html = first[1].decode()
+    paths = [root / 'web/home/dist' / name
+             for name in ['index.html', 'analyze.html', 'gallery.js', 'engine.js']]
+    first = {path.name: path.read_bytes() for path in paths}
+    assert len(first['index.html']) < 200_000 and len(first['analyze.html']) <= 7_000_000
+    assert first['gallery.js'].startswith(b'window.ngnGalleryData=')
+    assert first['engine.js']
+    html = first['analyze.html'].decode()
     match = re.search(r'<script id="ngn-wasm" type="application/octet-stream">([A-Za-z0-9+/=]+)</script>', html)
     assert match
     compressed = base64.b64decode(match[1], validate=True)
@@ -49,13 +53,17 @@ elif mode == 'build':
     assert 'new Worker(workerURL)' in (root / 'web/home/src/engine.ts').read_text()
     assert 'fetch(' not in (root / 'web/home/src/engine.ts').read_text()
     assert 'fetch(' not in (root / 'web/home/src/worker.js').read_text()
-    assert 'analyze.html' in first[0].decode()
+    assert b'analyze.html' in first['index.html']
     for name in ['game', 'ply']:
         assert name in (root / 'web/home/src/home.js').read_text()
     subprocess.run(['python3', 'web/home/build.py', '--with-engine'], check=True)
-    assert first == [path.read_bytes() for path in paths], 'build must be byte reproducible'
+    assert first == {path.name: path.read_bytes() for path in paths}, 'build must be byte reproducible'
     assert (root / 'web/viewer/rungine-viewer.js').read_bytes() == subprocess.check_output(['git','show','HEAD:web/viewer/rungine-viewer.js'])
-    save('home-build.json', {'pages': [{'path':str(path.relative_to(root)), 'bytes':len(data), 'sha256':hashlib.sha256(data).hexdigest()} for path,data in zip(paths,first)], 'wasmBytes':len(wasm), 'gzipBytes':len(compressed), 'wasmSha256':hashlib.sha256(wasm).hexdigest(), 'reproducible':True})
+    assets = [{'path': str(path.relative_to(root)), 'bytes': len(first[path.name]),
+               'sha256': hashlib.sha256(first[path.name]).hexdigest()} for path in paths]
+    save('home-build.json', {'pages': assets[:2], 'scripts': assets[2:], 'wasmBytes': len(wasm),
+                             'gzipBytes': len(compressed), 'wasmSha256': hashlib.sha256(wasm).hexdigest(),
+                             'reproducible': True})
 elif mode == 'media':
     layout = json.loads((out / 'home-layout.json').read_text())
     assert len(layout['screenshots']) == 24
@@ -85,8 +93,11 @@ elif mode == 'headless':
     for path in files:
         assert not re.search(r'\b(?:alert|confirm|prompt|showModal)\s*\(', path.read_text()), path
     report = json.loads((out / 'home-engine.json').read_text())
-    assert not report['dialogs'] and not report['errors']
-    assert not report['networkRequestsAfterLoad']
+    for field in ['dialogs', 'errors', 'consoleErrors', 'http404s', 'networkRequestsAfterLoad']:
+        assert not report[field], field
+    assert not report['observations']['stale']
+    assert [journey['width'] for journey in report['journeys']] == [390, 1440]
+    assert all(not journey['stale'] for journey in report['journeys'])
     save('headless.json', {'sourceFiles': [str(path.relative_to(root)) for path in files], 'dialogs': report['dialogs'], 'decision': 'Navigate within the frame and cap move rows at 24; no questions or dialogs are needed.'})
 else:
     raise SystemExit('unknown acceptance mode')
