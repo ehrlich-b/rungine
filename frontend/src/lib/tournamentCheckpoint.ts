@@ -67,7 +67,8 @@ export class CheckpointStore {
   available = true;
   private hasCheckpoint = false;
   constructor(private unavailable: () => void) {}
-  private async access<Result>(mode: IDBTransactionMode, request: (store: IDBObjectStore) => IDBRequest<Result>): Promise<Result | undefined> {
+  private async access<Result>(mode: IDBTransactionMode, request: (store: IDBObjectStore) => IDBRequest<Result>, signal?: AbortSignal): Promise<Result | undefined> {
+    signal?.throwIfAborted();
     if (!this.available) return undefined;
     let db: IDBDatabase | undefined;
     try {
@@ -80,13 +81,28 @@ export class CheckpointStore {
         request.onerror = () => { clearTimeout(timer); reject(request.error); };
         request.onblocked = () => { clearTimeout(timer); expired = true; reject(new Error('Storage blocked')); };
       });
+      signal?.throwIfAborted();
       return await new Promise((resolve, reject) => {
         const tx = db!.transaction('checkpoints', mode);
         const operation = request(tx.objectStore('checkpoints'));
-        tx.oncomplete = () => resolve(operation.result);
-        tx.onabort = tx.onerror = () => reject(tx.error ?? operation.error ?? new Error('Storage unavailable'));
+        const abort = () => {
+          try { tx.abort(); }
+          catch (error) {
+            // IndexedDB may already be committing when Stop arrives.
+            if (!(error instanceof DOMException && error.name === 'InvalidStateError')) throw error;
+          }
+        };
+        const cleanup = () => signal?.removeEventListener('abort', abort);
+        tx.oncomplete = () => { cleanup(); resolve(operation.result); };
+        tx.onabort = () => { cleanup(); reject(tx.error ?? new Error('Storage unavailable')); };
+        signal?.addEventListener('abort', abort, { once: true });
       });
-    } catch { this.available = false; this.unavailable(); return undefined; }
+    } catch {
+      signal?.throwIfAborted();
+      this.available = false;
+      this.unavailable();
+      return undefined;
+    }
     finally { db?.close(); }
   }
   async read(): Promise<unknown> {
@@ -98,8 +114,8 @@ export class CheckpointStore {
     const key = await this.access('readwrite', store => store.put(value, 'current'));
     if (key !== undefined) this.hasCheckpoint = true;
   }
-  async clear(): Promise<void> {
-    await this.access('readwrite', store => store.delete('current'));
+  async clear(signal: AbortSignal): Promise<void> {
+    await this.access('readwrite', store => store.delete('current'), signal);
     if (this.available) this.hasCheckpoint = false;
     if (this.hasCheckpoint) throw new Error('Could not replace the saved tournament. Reload to try again.');
   }

@@ -394,6 +394,62 @@ for (const failClear of [false, true]) {
   });
 }
 
+test('startup cancellation preserves the replacement checkpoint while deletion waits for a write lock', async ({ page }) => {
+  await startWithOneResult(page);
+  const previous = await record(page);
+  await page.getByLabel('Name', { exact: true }).first().fill('Replacement challenger');
+  await page.evaluate(() => new Promise<void>((resolve, reject) => {
+    const open = indexedDB.open('rungine-tournament', 1);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const lock = db.transaction('checkpoints', 'readwrite');
+      const store = lock.objectStore('checkpoints');
+      let held = true;
+      const released = new Promise<void>((resolve, reject) => {
+        lock.oncomplete = () => { db.close(); resolve(); };
+        lock.onabort = () => { db.close(); reject(lock.error); };
+      });
+      const control = { deletionQueued: false, release: () => { held = false; return released; } };
+      (window as any).replacementLock = control;
+      const remove = IDBObjectStore.prototype.delete;
+      IDBObjectStore.prototype.delete = function (key) {
+        const request = remove.call(this, key);
+        if (this.name === 'checkpoints' && key === 'current') control.deletionQueued = true;
+        return request;
+      };
+      // Keep the write transaction open by enqueueing a read in each success event.
+      const keepAlive = () => {
+        store.get('current').onsuccess = () => {
+          if (held) keepAlive();
+          resolve();
+        };
+      };
+      keepAlive();
+    };
+  }));
+  try {
+    await startButton(page).click();
+    await expect.poll(() => page.evaluate(() => (window as any).replacementLock.deletionQueued)).toBe(true);
+    await stopButton(page).click();
+  } finally {
+    await page.evaluate(() => (window as any).replacementLock.release());
+  }
+
+  await expect(resumeButton(page)).toBeEnabled();
+  const after = await record(page);
+  expect(after.state.completed).toHaveLength(1);
+  expect(after).toEqual(previous);
+  await expect(finished(page, 1)).toBeVisible();
+  await expect(page.getByRole('status')).toHaveCount(0);
+  expect(await workerStats(page)).toMatchObject({ created: 4, live: 0 });
+  await page.reload();
+  await expect(resumeButton(page)).toBeEnabled();
+  await expect(finished(page, 1)).toBeVisible();
+  expect(await workerStats(page)).toMatchObject({ created: 0, live: 0 });
+  save('replacement-write-lock.json', { previous, after, workersAfterReload: await workerStats(page) });
+});
+
 for (const replacement of [false, true]) {
   test(`startup cancellation preserves the checkpoint before ${replacement ? 'replacement' : 'resume'}`, async ({ page }) => {
     await startWithOneResult(page);

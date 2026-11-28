@@ -76,8 +76,8 @@
         verifyEngineHashes(previous.engines, hashes);
       }
       const state = previous?.state ?? createTournament(players.map(configuredPlayer), { ...$state.snapshot(config), initial: seconds * 1000, increment: increment * 1000 });
-      // A replacement without engine hashes cannot overwrite the old checkpoint through progress saves.
-      if (!previous) await store.clear();
+      // Switch runs only after the old checkpoint has been cleared successfully.
+      if (!previous) await store.clear(run.signal);
       if (!hashes && store.available) notice = 'Engine identity unavailable. This tournament cannot be resumed.';
       roster = structuredClone(state.players);
       saved = null;
