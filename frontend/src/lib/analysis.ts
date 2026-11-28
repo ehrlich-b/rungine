@@ -23,7 +23,7 @@ export type AnalysisTab = {
   flipped: boolean;
 };
 
-export type OpenAnalysisInput = { title: string; fen: string; pgn?: string; source?: string };
+export type OpenAnalysisInput = { title: string; fen: string; pgn?: string; source?: string; ply?: number };
 export type AnalysisWorkspace = { tabs: AnalysisTab[]; activeId: string };
 
 const KEY = 'rungine.analysis.v1';
@@ -86,7 +86,9 @@ export async function openAnalysis(input: OpenAnalysisInput): Promise<string> {
       }
     }
     let currentId = 'root';
-    while (mainline[currentId]) currentId = mainline[currentId];
+    for (let ply = 0; mainline[currentId] && (input.ply === undefined || ply < input.ply); ply++) {
+      currentId = mainline[currentId];
+    }
     tab = { id: tabId, title: input.title || imported.title, source: input.source, rootFen: imported.rootFen, result: imported.result || '*', nodes, currentId, mainline, flipped: false };
   } else {
     const fen = input.fen || STARTING_FEN;

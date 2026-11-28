@@ -1,4 +1,5 @@
 import { Chess } from 'chess.js';
+import { loadGamePgn } from './pgn';
 
 export function browserPosition(fen: string, moves: string[], move?: string) {
   const game = new Chess(fen);
@@ -16,7 +17,7 @@ export function browserPosition(fen: string, moves: string[], move?: string) {
 
 export function browserPGN(pgn: string) {
   const game = new Chess();
-  game.loadPgn(pgn);
+  loadGamePgn(game, pgn);
   const history = game.history({ verbose: true });
   const header = game.getHeaders();
   return {

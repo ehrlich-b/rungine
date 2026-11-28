@@ -145,19 +145,21 @@ test('fragments: replay stays on the selected game as earlier parallel games fin
   await page.getByRole('button',{name:'Start tournament',exact:true}).click();
   await expect(page.locator('.game')).toHaveCount(1);
   await page.locator('.game button').first().click();
-  await page.getByRole('button',{name:'Next',exact:true}).click();
-  await page.getByRole('button',{name:'Next',exact:true}).click();
-  const before=await page.locator('.replay').innerHTML();
+  const replay = page.locator('.replay rungine-viewer');
+  const next = replay.getByRole('button', { name: 'Next move', exact: true });
+  await next.click();
+  await next.click();
+  await expect(replay.locator('.count')).toHaveText('2 / 4');
   await page.evaluate(() => (window as any).releaseSlow());
   await expect(page.getByText('2 games completed',{exact:true})).toBeVisible();
   await expect(page.locator('.replay h2')).toHaveText('Game 2');
-  expect(await page.locator('.replay').innerHTML()).toBe(before);
-  await page.getByRole('button',{name:'Next',exact:true}).click();
-  await expect(page.getByText('Move 3 / 4',{exact:true})).toBeVisible();
+  await expect(replay.locator('.count')).toHaveText('2 / 4');
+  await next.click();
+  await expect(replay.locator('.count')).toHaveText('3 / 4');
   await page.locator('.game button').first().click();
   await expect(page.locator('.replay h2')).toHaveText('Game 1');
-  await expect(page.getByText('Move 0 / 0',{exact:true})).toBeVisible();
-  await expect(page.getByRole('button',{name:'Next',exact:true})).toBeDisabled();
+  await expect(replay.locator('.count')).toHaveText('0 / 0');
+  await expect(next).toBeDisabled();
   expect(errors).toEqual([]); save('parallel-replay.json',{selectedGame:2,preservedPly:2,errors});
 });
 
@@ -226,19 +228,20 @@ test('regression: whitespace in uploaded PGN tags preserves one paired opening',
   const positions = await page.evaluate(() => (window as any).workerStats.commands.filter((c: string) => c.startsWith('position ')));
   expect(positions).toHaveLength(2);
   for (const position of positions) expect(position).toContain(' moves ' + bookMoves.join(' '));
+  const replay = page.locator('.replay rungine-viewer');
+  const next = replay.getByRole('button', { name: 'Next move', exact: true });
   for (let i = 0; i < 2; i++) {
     await page.locator('.game button:first-child').nth(i).click();
-    await expect(page.getByText('Move 0 / 4', { exact: true })).toBeVisible();
-    for (let ply = 0; ply < 4; ply++) await page.getByRole('button', { name: 'Next', exact: true }).click();
-    await expect(page.getByText('Move 4 / 4', { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Next', exact: true })).toBeDisabled();
+    await expect(replay.locator('.count')).toHaveText('0 / 4');
+    for (let ply = 0; ply < 4; ply++) await next.click();
+    await expect(replay.locator('.count')).toHaveText('4 / 4');
+    await expect(next).toBeDisabled();
   }
-  await page.addScriptTag({ content: readFileSync(path.resolve('../web/viewer/rungine-viewer.js'), 'utf8') });
   await page.evaluate(pgn => {
     const viewer = document.createElement('rungine-viewer'); (viewer as any).pgn = pgn;
     document.querySelector('main')!.appendChild(viewer);
   }, pgn);
-  const viewer = page.locator('rungine-viewer');
+  const viewer = page.locator('main > rungine-viewer');
   await expect(viewer.locator('header strong').first()).toHaveText('Book White');
   await expect(viewer.locator('header strong').nth(1)).toHaveText('Book Black');
   await expect(viewer.locator('.meta')).toContainText('Single legal opening');
@@ -456,7 +459,9 @@ test('layout: 390 and 1440, empty, one and eight players with 20 games', async (
     await page.screenshot({path:path.join(evidence,`tournament-${width}-limit.png`),fullPage:true});shots.push(`tournament-${width}-limit.png`);
     await page.getByRole('button',{name:'+12 more',exact:true}).click();await expect(page.locator('.game')).toHaveCount(20);
     await page.getByRole('button',{name:'Show fewer',exact:true}).click();await page.locator('.game button:first-child').first().click();
-    await page.getByRole('button',{name:'Next',exact:true}).click();await expect(page.getByText('Move 1 / 4',{exact:true})).toBeVisible();
+    const replay = page.locator('.replay rungine-viewer');
+    await replay.getByRole('button', { name: 'Next move', exact: true }).click();
+    await expect(replay.locator('.count')).toHaveText('1 / 4');
     await page.goto('/#/engines');await page.goto('/#/tournaments');await expect(page.locator('.game')).toHaveCount(8);
   }
   expect(dialogs).toBe(0);const video=page.video()!;await context.close();await video.saveAs(path.join(evidence,'tournament.webm'));

@@ -80,10 +80,26 @@ export class Adjudicator {
 }
 
 class Engine {
-  worker = engineWorker();
+  readonly worker: Worker;
+  private closed = false;
+
+  constructor(private signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    this.worker = engineWorker();
+    signal?.addEventListener('abort', this.close, { once: true });
+  }
+
   async command(command: string, match: RegExp, timeout = 15000, info?: (line: string) => void): Promise<string> {
+    this.signal?.throwIfAborted();
     return new Promise((resolve, reject) => {
-      const cleanup = () => { clearTimeout(timer); this.worker.removeEventListener('message', message); this.worker.removeEventListener('error', error); this.worker.removeEventListener('messageerror', error); };
+      const cleanup = () => {
+        clearTimeout(timer);
+        this.worker.removeEventListener('message', message);
+        this.worker.removeEventListener('error', error);
+        this.worker.removeEventListener('messageerror', error);
+        this.signal?.removeEventListener('abort', abort);
+      };
+      const abort = () => { cleanup(); reject(this.signal?.reason); };
       const fail = (why: string) => { cleanup(); reject(new Error(why)); };
       const deadline = performance.now() + timeout;
       const expire = () => {
@@ -104,6 +120,7 @@ class Engine {
         }
       };
       this.worker.addEventListener('message', message); this.worker.addEventListener('error', error); this.worker.addEventListener('messageerror', error);
+      this.signal?.addEventListener('abort', abort, { once: true });
       try { this.worker.postMessage(command); } catch { fail('Engine failure'); }
     });
   }
@@ -113,7 +130,12 @@ class Engine {
     this.worker.postMessage('ucinewgame');
     try { await this.command('isready', /^readyok/); } catch { throw new Error('Engine failure'); }
   }
-  close() { this.worker.terminate(); }
+  close = () => {
+    if (this.closed) return;
+    this.closed = true;
+    this.signal?.removeEventListener('abort', this.close);
+    this.worker.terminate();
+  };
 }
 function pgnName(name: string): string { return name.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]/g, ' '); }
 function clock(ms: number) {
@@ -123,7 +145,7 @@ function clock(ms: number) {
 export function gameReason(chess: Chess): string {
   return chess.isCheckmate() ? 'Checkmate' : chess.isStalemate() ? 'Stalemate' : chess.isThreefoldRepetition() ? 'Repetition' : chess.isDrawByFiftyMoves() ? 'Fifty-move rule' : 'Insufficient material';
 }
-async function play(pair: Pairing, config: TournamentConfig): Promise<Game> {
+async function play(pair: Pairing, config: TournamentConfig, signal?: AbortSignal): Promise<Game | undefined> {
   const chess = new Chess(pair.opening.fen);
   for (const move of pair.opening.moves) chess.move(move);
   const clocks = { w: config.initial, b: config.initial }, engines: Partial<Record<'w' | 'b', Engine>> = {};
@@ -131,7 +153,7 @@ async function play(pair: Pairing, config: TournamentConfig): Promise<Game> {
   let result = '*', reason = '', side: 'w' | 'b' = 'w';
   try {
     // Initialization failures forfeit only this game, against the failing side.
-    for (const s of ['w', 'b'] as const) { side = s; engines[s] = new Engine(); await engines[s]!.init(s === 'w' ? pair.white : pair.black); }
+    for (const s of ['w', 'b'] as const) { side = s; engines[s] = new Engine(signal); await engines[s]!.init(s === 'w' ? pair.white : pair.black); }
     while (!chess.isGameOver()) {
       side = chess.turn(); const engine = engines[side]!;
       // History is needed for threefold repetition inside the engine as well.
@@ -168,6 +190,7 @@ async function play(pair: Pairing, config: TournamentConfig): Promise<Game> {
     }
     if (result === '*') { reason = gameReason(chess); result = chess.isCheckmate() ? (chess.turn() === 'w' ? '0-1' : '1-0') : '1/2-1/2'; }
   } catch (e) {
+    if (signal?.aborted) return;
     reason = e instanceof Error ? e.message : 'Engine failure';
     if (reason !== 'Time forfeit' && reason !== 'Illegal move') reason = 'Engine failure';
     result = side === 'w' ? '0-1' : '1-0';
@@ -179,7 +202,7 @@ async function play(pair: Pairing, config: TournamentConfig): Promise<Game> {
   return { number: pair.number, white: pair.white.name, black: pair.black.name, whiteId: pair.white.id, blackId: pair.black.id, result, reason, pgn: chess.pgn(), opening: pair.opening, moves, clocks };
 }
 export async function runTournament(players: Player[], config: TournamentConfig, update: (games: Game[], current: string) => void,
-  recovery?: { state: TournamentState; save: (state: TournamentState) => Promise<void> }) {
+  recovery?: { state: TournamentState; save: (state: TournamentState) => Promise<void> }, signal?: AbortSignal) {
   const state = recovery ? structuredClone(recovery.state) : createTournament(players, config);
   config = state.config;
   const games = [...state.completed], completed = new Set(games.map(g => g.number));
@@ -199,9 +222,14 @@ export async function runTournament(players: Player[], config: TournamentConfig,
   };
   await notify();
   await Promise.all(Array.from({ length: Math.min(config.parallel, pairs.length) }, async () => {
-    while (cursor < pairs.length) {
-      const pair = pairs[cursor++]; active.add(pair.number); await notify();
-      const game = await play(pair, config); games.push(game); active.delete(pair.number); await notify();
+    while (!signal?.aborted && cursor < pairs.length) {
+      const pair = pairs[cursor++];
+      active.add(pair.number);
+      await notify();
+      const game = signal?.aborted ? undefined : await play(pair, config, signal);
+      if (game && !signal?.aborted) games.push(game);
+      active.delete(pair.number);
+      await notify();
     }
   }));
   return games.sort((a, b) => a.number - b.number);

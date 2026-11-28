@@ -1,36 +1,47 @@
 import { test, expect, type Page, type Frame } from '@playwright/test';
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 
+const assets = ['chess-rules.js', 'ngn-simd.js', 'ngn-simd.wasm', 'ngn-worker.js', 'ngn.wasm', 'wasm_exec.js'];
 const evidence = process.env.RUNGINE_EVIDENCE ?? path.resolve('../../evidence');
 function save(name: string, value: unknown) {
   mkdirSync(evidence, { recursive: true });
   writeFileSync(path.join(evidence, name), JSON.stringify(value, null, 2));
 }
 
-// Legal, deterministic Fool's Mate; interruption holds a real search mid-game.
-async function engine(page: Page, blockGame = 0, blockPly = 2) {
-  await page.addInitScript(({ blockGame, blockPly }) => {
-    const control = { created: 0, live: 0, held: false, blocking: true, searches: [] as { game: number; ply: number; position: string }[] };
+// Legal, deterministic Fool's Mate with a controllable UCI worker.
+async function engine(page: Page, blockGame = 0, blockPly = 2, holdAfter: number | null = null) {
+  await page.addInitScript(({ blockGame, blockPly, holdAfter }) => {
+    const control = { created: 0, live: 0, held: false, heldCount: 0, holdAfter, holdHandshake: false, blocking: true, commands: [] as string[][], searches: [] as { game: number; ply: number; position: string }[] };
     (window as any).resumeEngine = control;
+    let gamesStarted = 0;
     window.Worker = class extends EventTarget {
       id = ++control.created; position = ''; closed = false;
-      constructor() { super(); control.live++; }
+      commands: string[] = [];
+      constructor() { super(); control.live++; control.commands.push(this.commands); }
       postMessage(command: string) {
+        this.commands.push(command);
+        if (command === 'uci' && control.holdHandshake) return;
         if (command.startsWith('position fen ')) this.position = command;
         let data = command === 'uci' ? 'uciok' : command === 'isready' ? 'readyok' : '';
         if (command.startsWith('go ')) {
           const ply = this.position.split(' moves ')[1]?.split(' ').length ?? 0;
           const game = Math.ceil(this.id / 2);
           control.searches.push({ game, ply, position: this.position });
+          if (ply === 0 && ++gamesStarted > (control.holdAfter ?? Infinity)) { control.heldCount++; return; }
           if (control.blocking && this.id === blockGame * 2 - 1 && ply === blockPly) { control.held = true; return; }
           data = 'bestmove ' + ['f2f3', 'e7e5', 'g2g4', 'd8h4'][ply];
         }
         if (data) setTimeout(() => { if (!this.closed) this.dispatchEvent(new MessageEvent('message', { data })); }, 1);
       }
-      terminate() { if (!this.closed) control.live--; this.closed = true; }
+      terminate() {
+        if (this.closed) throw new Error('Worker terminated twice');
+        this.closed = true;
+        control.live--;
+      }
     } as unknown as typeof Worker;
-  }, { blockGame, blockPly });
+  }, { blockGame, blockPly, holdAfter });
 }
 
 async function record(target: Page | Frame): Promise<any> {
@@ -59,6 +70,7 @@ async function writeRecord(page: Page, value: any) {
   }), value);
 }
 async function setup(target: Page | Frame, games = 2) {
+  await expect(target.getByRole('button', { name: /^Start (new )?tournament$/ })).toBeEnabled();
   await target.getByLabel('Parallel games', { exact: true }).fill('1');
   await target.getByLabel('Games per pair', { exact: true }).fill(String(games));
 }
@@ -76,13 +88,13 @@ test('resume: completed games survive reload exactly once and the unfinished pai
   guard(page); await engine(page, 2); await page.goto('/#/tournaments'); await setup(page);
   await page.getByRole('button', { name: 'Start tournament', exact: true }).click(); await held(page, 1);
   const before = await record(page);
-  expect(before.version).toBe(1); expect(Object.keys(before.engines).sort()).toEqual(['chess-rules.js', 'ngn-worker.js', 'ngn.wasm', 'wasm_exec.js']);
+  expect(before.version).toBe(1); expect(Object.keys(before.engines).sort()).toEqual(assets);
   for (const hash of Object.values(before.engines)) expect(hash).toMatch(/^[a-f0-9]{64}$/);
   expect(before.state.unfinished).toEqual([2]); expect(before.state.pairings).toHaveLength(2);
   expect((await page.evaluate(() => (window as any).resumeEngine.searches)).slice(-1)[0].ply).toBe(2);
   await page.reload();
   await expect(page.getByRole('button', { name: 'Resume tournament', exact: true })).toBeVisible();
-  await expect(page.getByText('1 games completed', { exact: true })).toBeVisible();
+  await expect(page.getByText('1 game completed', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => (window as any).resumeEngine.created)).toBe(0);
   const partialStandings = await page.locator('tbody tr').allTextContents();
   expect(await page.locator('tbody tr td:nth-child(2)').allTextContents()).toEqual(['1/0/0', '0/0/1']);
@@ -185,7 +197,7 @@ for (const failAt of [1, 4]) test(`resume: quota abort at write ${failAt} keeps 
   expect(await page.evaluate(() => (window as any).resumeEngine.live)).toBe(0);
   save(`resume-quota-${failAt}.json`, { stored: stored ?? null, rows, notice: await page.getByRole('status').innerText() });
   await page.reload();
-  await expect(page.getByText(`${failAt === 4 ? 1 : 0} games completed`, { exact: true })).toBeVisible();
+  await expect(page.getByText(`${failAt === 4 ? '1 game' : '0 games'} completed`, { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Resume tournament', exact: true })).toHaveCount(failAt === 4 ? 1 : 0);
 });
 
@@ -235,26 +247,283 @@ test('resume: opaque desk sandbox runs real engines without storage', async ({ p
   expect(errors).toEqual([]); save('resume-desk-sandbox.json', { storageThrows, rows, errors, sandbox: 'allow-scripts allow-downloads' });
 });
 
-for (const width of [390, 1440]) for (const count of [0, 1, 8, 20]) test(`resume layout ${width}px ${count} games`, async ({ page }) => {
+for (const width of [390, 1440]) for (const count of [0, 1, 8, 10]) test(`tournament controls layout ${width}px ${count} games`, async ({ page }) => {
   guard(page); await engine(page, count + 1, 0); await page.setViewportSize({ width, height: 1000 });
-  await page.goto('/#/tournaments'); await setup(page, 20);
+  await page.goto('/#/tournaments'); await setup(page, 10);
   for (let i = 0; i < 2; i++) await page.getByLabel('Name', { exact: true }).nth(i).fill(`ngn · ${i ? 'Reference' : 'Challenger'} with a long tournament name`);
   await page.getByRole('button', { name: 'Start tournament', exact: true }).click();
-  if (count < 20) await held(page, count);
-  else await expect(page.getByText('20 games completed', { exact: true })).toBeVisible();
+  if (count < 10) {
+    await held(page, count);
+    if (count === 1) {
+      await expect(stopButton(page)).toBeVisible();
+      await capture(page, width, 'running');
+    }
+  } else await expect(finished(page, 10)).toBeVisible();
   await page.reload();
-  await expect(page.getByText(`${count} games completed`, { exact: true })).toBeVisible();
+  await expect(page.getByText(`${count} ${count === 1 ? 'game' : 'games'} completed`, { exact: true })).toBeVisible();
   await expect(page.locator('.recovery')).toBeVisible();
   expect(await page.evaluate(() => (window as any).resumeEngine.created)).toBe(0);
   await expect(page.locator('.game')).toHaveCount(Math.min(count, 8));
-  if (count > 8) await expect(page.getByRole('button', { name: '+12 more', exact: true })).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('main')!.scrollWidth <= document.querySelector('main')!.clientWidth)).toBe(true);
-  const height = await page.locator('main').evaluate(el => el.scrollHeight + 100);
-  await page.setViewportSize({ width, height: Math.max(1000, height) });
-  mkdirSync(evidence, { recursive: true });
-  await page.screenshot({ path: path.join(evidence, `resume-${width}-${count}.png`), fullPage: true });
-  save(`resume-layout-${width}-${count}.json`, { width, count, visibleGames: Math.min(count, 8), overflow: false, workers: 0 });
-  if (count === 20) {
-    await page.getByRole('button', { name: '+12 more', exact: true }).click(); await expect(page.locator('.game')).toHaveCount(20);
+  if (count === 0) await page.locator('.player-options summary').first().click();
+  if (count === 1) {
+    await page.locator('.game button').first().click();
+    await expect(page.getByRole('button', { name: 'Analyze position' })).toBeEnabled();
   }
+  if (count > 8) await expect(page.getByRole('button', { name: '+2 more', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('main')!.scrollWidth <= document.querySelector('main')!.clientWidth)).toBe(true);
+  await capture(page, width, String(count));
+  save(`resume-layout-${width}-${count}.json`, { width, count, visibleGames: Math.min(count, 8), overflow: false, workers: 0 });
+  if (count === 10) {
+    await page.getByRole('button', { name: '+2 more', exact: true }).click(); await expect(page.locator('.game')).toHaveCount(10);
+  }
+});
+
+const startButton = (page: Page) => page.getByRole('button', { name: /^Start (new )?tournament$/ });
+const stopButton = (page: Page) => page.getByRole('button', { name: 'Stop tournament', exact: true });
+const resumeButton = (page: Page) => page.getByRole('button', { name: 'Resume tournament', exact: true });
+const finished = (page: Page, count: number) => page.getByText(`${count} ${count === 1 ? 'game' : 'games'} completed`, { exact: true });
+const workerStats = (page: Page) => page.evaluate(() => (window as any).resumeEngine);
+
+async function capture(page: Page, width: number, state: string) {
+  const height = await page.locator('main').evaluate(el => innerHeight + el.scrollHeight - el.clientHeight);
+  const viewport = page.viewportSize()!;
+  await page.setViewportSize({ width, height: Math.max(1000, height + 16) });
+  await page.locator('main').evaluate(el => { el.scrollTop = 0; });
+  mkdirSync(evidence, { recursive: true });
+  await page.screenshot({ path: path.join(evidence, `tournament-${width}-${state}.png`), fullPage: true });
+  await page.setViewportSize(viewport);
+}
+
+async function startWithOneResult(page: Page) {
+  guard(page);
+  await engine(page, 2);
+  await page.goto('/#/tournaments');
+  await setup(page);
+  await startButton(page).click();
+  await held(page, 1);
+  await stopButton(page).click();
+  await expect(resumeButton(page)).toBeEnabled();
+  expect(await workerStats(page)).toMatchObject({ created: 4, live: 0 });
+}
+
+test('engine identity refuses a legacy checkpoint with four hashes', async ({ page }) => {
+  await startWithOneResult(page);
+  const { version, engines, state } = await record(page);
+  delete engines['ngn-simd.js'];
+  delete engines['ngn-simd.wasm'];
+  const data = { version, engines, state };
+  await writeRecord(page, { ...data, checksum: createHash('sha256').update(JSON.stringify(data)).digest('hex') });
+  await page.reload();
+  await expect(page.getByRole('alert')).toHaveText('Cannot resume: engine changed. Start a new tournament.');
+  await expect(resumeButton(page)).toHaveCount(0);
+  expect(await workerStats(page)).toMatchObject({ created: 0, live: 0 });
+});
+
+for (const asset of ['ngn-simd.wasm', 'ngn-simd.js']) {
+  test(`engine identity hashes all six runtime assets and refuses changed ${asset}`, async ({ page }) => {
+    await startWithOneResult(page);
+    const expected = await Promise.all(assets.map(async name => {
+      const response = await page.request.get(`/engine/${name}`);
+      expect(response.ok()).toBe(true);
+      return [name, createHash('sha256').update(await response.body()).digest('hex')];
+    }));
+    expect((await record(page)).engines).toEqual(Object.fromEntries(expected));
+    await page.reload();
+    await expect(resumeButton(page)).toBeEnabled();
+    await page.route(`**/engine/${asset}`, async route => {
+      const response = await route.fetch();
+      const bytes = await response.body();
+      bytes[bytes.length - 1] ^= 1;
+      await route.fulfill({ response, body: bytes });
+    });
+    await resumeButton(page).click();
+    await expect(page.getByRole('alert')).toHaveText('Cannot resume: engine changed. Start a new tournament.');
+    expect(await workerStats(page)).toMatchObject({ created: 0, live: 0 });
+    await page.reload();
+    await expect(page.getByRole('alert')).toHaveText('Cannot resume: engine changed. Start a new tournament.');
+    await expect(resumeButton(page)).toHaveCount(0);
+    expect(await workerStats(page)).toMatchObject({ created: 0, live: 0 });
+    save(`identity-${asset}.json`, { hashes: Object.fromEntries(expected), workers: 0 });
+  });
+}
+
+test('engine identity must be available again when Resume is clicked', async ({ page }) => {
+  await startWithOneResult(page);
+  await page.reload();
+  await expect(resumeButton(page)).toBeEnabled();
+  const asset = '**/engine/ngn-simd.js';
+  await page.route(asset, route => route.fulfill({ status: 503 }));
+  await resumeButton(page).click();
+  await expect(page.getByRole('alert')).toHaveText('Cannot resume: engine identity unavailable. Try again.');
+  expect(await workerStats(page)).toMatchObject({ created: 0, live: 0 });
+  await page.unroute(asset);
+  await resumeButton(page).click();
+  await expect(finished(page, 2)).toBeVisible();
+  expect(await workerStats(page)).toMatchObject({ created: 2, live: 0 });
+});
+
+for (const failClear of [false, true]) {
+  test(`replacement checkpoint with missing identity ${failClear ? 'blocks play if removal fails' : 'discards the previous run'}`, async ({ page }) => {
+    await startWithOneResult(page);
+    const previous = await record(page);
+    await page.getByLabel('Name', { exact: true }).first().fill('Replacement challenger');
+    await page.route('**/engine/ngn-simd.wasm', route => route.fulfill({ status: 503 }));
+    if (failClear) await page.evaluate(() => {
+      const remove = IDBObjectStore.prototype.delete;
+      IDBObjectStore.prototype.delete = function (key) {
+        const request = remove.call(this, key);
+        if (this.name === 'checkpoints' && key === 'current') this.transaction.abort();
+        return request;
+      };
+    });
+    await startButton(page).click();
+    if (failClear) {
+      await expect(page.getByRole('alert')).toHaveText('Could not replace the saved tournament. Reload to try again.');
+      await expect(resumeButton(page)).toBeEnabled();
+      expect(await record(page)).toEqual(previous);
+      expect(await workerStats(page)).toMatchObject({ created: 4, live: 0 });
+    } else {
+      await expect(page.getByRole('status')).toHaveText('Engine identity unavailable. This tournament cannot be resumed.');
+      await expect(finished(page, 2)).toBeVisible();
+      expect(await record(page)).toBeUndefined();
+      await page.reload();
+      await expect(startButton(page)).toBeEnabled();
+      await expect(finished(page, 0)).toBeVisible();
+      await expect(resumeButton(page)).toHaveCount(0);
+    }
+  });
+}
+
+for (const replacement of [false, true]) {
+  test(`startup cancellation preserves the checkpoint before ${replacement ? 'replacement' : 'resume'}`, async ({ page }) => {
+    await startWithOneResult(page);
+    const previous = await record(page);
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    const asset = '**/engine/ngn-simd.wasm';
+    await page.route(asset, async route => {
+      await pending;
+      await route.fulfill({ status: 503 });
+    });
+    try {
+      const requested = page.waitForRequest(request => request.url().endsWith('/ngn-simd.wasm'));
+      await (replacement ? startButton(page) : resumeButton(page)).click();
+      await requested;
+      await stopButton(page).click();
+      await expect(resumeButton(page)).toBeEnabled();
+      await expect(page.getByText('Tournament stopped', { exact: true })).toBeVisible();
+      await expect(finished(page, 1)).toBeVisible();
+      expect(await record(page)).toEqual(previous);
+      expect(await workerStats(page)).toMatchObject({ created: 4, live: 0 });
+      await expect(page.getByRole('alert')).toHaveCount(0);
+    } finally {
+      release();
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
+    }
+  });
+}
+
+test('startup cancellation terminates workers still waiting for UCI handshake', async ({ page }) => {
+  guard(page);
+  await engine(page);
+  await page.goto('/#/tournaments');
+  await setup(page, 4);
+  await page.getByLabel('Parallel games', { exact: true }).fill('2');
+  await page.evaluate(() => { (window as any).resumeEngine.holdHandshake = true; });
+  await startButton(page).click();
+  await expect.poll(async () => (await workerStats(page)).commands).toEqual([['uci'], ['uci']]);
+  await stopButton(page).click();
+  await expect(resumeButton(page)).toBeEnabled();
+  await expect(finished(page, 0)).toBeVisible();
+  expect(await workerStats(page)).toMatchObject({ created: 2, live: 0 });
+  expect((await record(page)).state).toMatchObject({ completed: [], unfinished: [] });
+});
+
+test('stop terminates all active workers and explicitly resumes only unfinished pairings', async ({ page }) => {
+  guard(page);
+  await engine(page, 0, 0, 1);
+  await page.goto('/#/tournaments');
+  await setup(page, 4);
+  await page.getByLabel('Parallel games', { exact: true }).fill('2');
+  await startButton(page).click();
+  await expect.poll(async () => (await workerStats(page)).heldCount).toBe(2);
+  const { created, live } = await workerStats(page);
+  expect({ created, live }).toEqual({ created: 6, live: 4 });
+
+  await stopButton(page).click();
+  await expect(resumeButton(page)).toBeEnabled();
+  await expect(finished(page, 1)).toBeVisible();
+  await expect(page.locator('.game')).toHaveCount(1);
+  const standings = await page.locator('tbody tr td:nth-child(2)').allTextContents();
+  expect(standings).toEqual(['1/0/0', '0/0/1']);
+  expect(await workerStats(page)).toMatchObject({ created: 6, live: 0 });
+  const stopped = await record(page);
+  expect(stopped.state.completed).toHaveLength(1);
+  expect(stopped.state.unfinished).toEqual([]);
+
+  await page.evaluate(() => { (window as any).resumeEngine.holdAfter = null; });
+  await resumeButton(page).click();
+  await expect(finished(page, 4)).toBeVisible();
+  expect(await workerStats(page)).toMatchObject({ created: 12, live: 0 });
+  const completed = (await record(page)).state.completed;
+  expect(completed.map((game: { number: number }) => game.number)).toEqual([1, 2, 3, 4]);
+  expect(completed[stopped.state.completed[0].number - 1]).toEqual(stopped.state.completed[0]);
+  save('tournament-stop.json', { liveBefore: live, liveAfter: 0, standings, stopped: stopped.state, completed });
+});
+
+test('player options persist through reload and Analyze opens the selected replay ply', async ({ page }) => {
+  guard(page);
+  await engine(page, 2);
+  await page.goto('/#/tournaments');
+  await setup(page);
+  await page.getByLabel('Name', { exact: true }).first().fill('Reference "A" \\ local');
+  const first = page.locator('.player-options').nth(0);
+  const second = page.locator('.player-options').nth(1);
+  await first.locator('summary').click();
+  await second.locator('summary').click();
+  await first.getByLabel('Hash (MB)').fill('32');
+  await first.getByLabel('Move Overhead (ms)').fill('45');
+  await first.getByLabel('UseNNUE').uncheck();
+  await second.getByLabel('Hash (MB)').fill('64');
+  await second.getByLabel('Move Overhead (ms)').fill('75');
+  await second.getByLabel('UseNNUE').check();
+
+  await startButton(page).click();
+  await held(page, 1);
+  await stopButton(page).click();
+  await expect(resumeButton(page)).toBeEnabled();
+  const a = ['setoption name Hash value 32', 'setoption name UseNNUE value false', 'setoption name Move Overhead value 45'];
+  const b = ['setoption name Hash value 64', 'setoption name UseNNUE value true', 'setoption name Move Overhead value 75'];
+  const sentOptions = async () => (await workerStats(page)).commands.map((commands: string[]) => commands.filter(command => command.startsWith('setoption ')));
+  expect(await sentOptions()).toEqual([a, b, b, a]);
+  await page.reload();
+  await expect(resumeButton(page)).toBeEnabled();
+  expect(await workerStats(page)).toMatchObject({ created: 0, live: 0 });
+  await first.locator('summary').click();
+  await second.locator('summary').click();
+  await expect(first.getByLabel('Hash (MB)')).toHaveValue('32');
+  await expect(first.getByLabel('Move Overhead (ms)')).toHaveValue('45');
+  await expect(first.getByLabel('UseNNUE')).not.toBeChecked();
+  await expect(second.getByLabel('Hash (MB)')).toHaveValue('64');
+  await expect(second.getByLabel('Move Overhead (ms)')).toHaveValue('75');
+  await expect(second.getByLabel('UseNNUE')).toBeChecked();
+  await resumeButton(page).click();
+  await expect(finished(page, 2)).toBeVisible();
+  const restored = await sentOptions();
+  expect(restored).toEqual([b, a]);
+
+  await page.locator('.game button').first().click();
+  const viewer = page.locator('.replay rungine-viewer');
+  expect(await viewer.evaluate(element => !!element.shadowRoot)).toBe(true);
+  const next = viewer.getByRole('button', { name: 'Next move', exact: true });
+  await next.click();
+  await next.click();
+  await expect(viewer.locator('.count')).toHaveText('2 / 4');
+  await page.getByRole('button', { name: 'Analyze position' }).click();
+  await expect(page).toHaveURL(/#\/analyze$/);
+  const fen = 'rnbqkbnr/pppp1ppp/8/4p3/8/5P2/PPPPP1PP/RNBQKBNR w KQkq - 0 2';
+  await expect(page.locator('.under-board code')).toHaveText(fen);
+  await page.getByRole('button', { name: 'Next move', exact: true }).click();
+  await expect(page.locator('.under-board code')).not.toHaveText(fen);
+  save('tournament-options-replay.json', { restored, ply: 2, fen });
 });
