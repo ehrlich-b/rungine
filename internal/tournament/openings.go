@@ -61,7 +61,11 @@ func LoadOpeningsFromPGN(r io.Reader, samplePly int) ([]Opening, error) {
 		}
 		replay := gamechess.NewGame()
 		if fen := game.Tags["FEN"]; fen != "" {
-			replay, _ = gamechess.FromFEN(fen) // validated above
+			g, err := gamechess.FromFEN(fen)
+			if err != nil {
+				return nil, fmt.Errorf("openings: line %d FEN %q: %w", game.TagLines["FEN"], fen, err)
+			}
+			replay = g
 		}
 		// Validate the whole line, including moves beyond the sampled prefix.
 		// Book validation checks legal moves without claiming optional draws.
