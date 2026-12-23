@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import {createServer} from "node:http";
 import {readFile,writeFile,mkdir} from "node:fs/promises";
 import {createRequire} from "node:module";
 import {resolve} from "node:path";
 import {gunzipSync} from "node:zlib";
 import {compareSummary,readSummary} from "./summary.mjs";
+import {assertGalleryResponse,observeAnalysis,sandbox,serveHome,watchPage} from "./sandbox-support.mjs";
 const require=createRequire(new URL("../../../frontend/package.json",import.meta.url));
 const {chromium}=require("@playwright/test");
 const {Chess}=require("chess.js");
@@ -20,22 +20,23 @@ for(const html of pages.values()){
  assert.equal(data.games.length,320);
  for(const [i,g] of data.games.entries()){assert.equal(g.id,index[i].id);assert.equal(g.pgn ?? corpus.games[i].pgn,texts[i]);assert.equal(g.result,index[i].result);}
 }
-const server=createServer((req,res)=>{
- if(req.url==='/gallery.js'){res.setHeader('Content-Type','text/javascript');res.end(galleryAsset);return;}
- res.setHeader("Content-Type","text/html");
- if(req.url==="/parent")res.end(`<link rel="icon" href="data:,"><style>html,body{margin:0}iframe{border:0;width:100vw;height:100vh}</style><iframe sandbox="allow-scripts allow-popups" src="/analyze.html#game=Berserk+12-00-black&ply=10"></iframe>`);
- else {const html=pages.get(req.url.split("?")[0].slice(1));res.statusCode=html?200:404;res.end(html||"Missing");}
-});
-await new Promise(r=>server.listen(0,"127.0.0.1",r));const origin=`http://127.0.0.1:${server.address().port}`;
-const report={games:320,pgnBytesPreserved:true,errors:[],dialogs:[],external:[],cases:[]};
-const browser=await chromium.launch({headless:true});
+const parent='<link rel="icon" href="data:,"><style>html,body{margin:0}iframe{border:0;width:100vw;height:100vh}</style>'+
+ `<iframe sandbox="${sandbox}" src="/analyze.html#game=Berserk+12-00-black&ply=10"></iframe>`;
+const {server,origin}=await serveHome("/parent",parent);
+const report={games:320,pgnBytesPreserved:true,errors:[],consoleErrors:[],dialogs:[],http404s:[],requests:[],cases:[]};
+let browser;
 try{
+ browser=await chromium.launch({headless:true});
  // Replay loads annotated games from its companion script even in an opaque frame.
- const replay=await browser.newPage();
- replay.on('pageerror',e=>report.errors.push(String(e)));
+ const replayContext=await browser.newContext();
+ await observeAnalysis(replayContext);
+ const replay=await replayContext.newPage();
+ watchPage(replay,report);
  await replay.goto(origin+'/parent');
  const replayFrame=replay.frameLocator('iframe');
+ const corpusResponse=replay.waitForResponse(origin+'/gallery.js');
  await replayFrame.locator('body').evaluate(()=>location.href='index.html#game=Berserk+12-00-black&ply=10');
+ await assertGalleryResponse(corpusResponse);
  const replayViewer=replayFrame.locator('rungine-viewer');
  await replayViewer.locator('[data-ply="10"]').waitFor();
  assert.equal(await replayFrame.locator('body').evaluate(()=>self.origin),'null');
@@ -50,12 +51,15 @@ try{
  await replayViewer.getByRole('button',{name:'Next move',exact:true}).click();
  assert.match(await replayFrame.locator('#destination').getAttribute('href'),/ply=1/);
  assert.equal(await replayFrame.locator('script[src="gallery.js"]').count(),1);
- report.replay={opaqueOrigin:true,deepLink:true,annotatedPGNs:true,corpusRequests:1};
- await replay.close();
+ const replayStale=await replayFrame.locator('body').evaluate(()=>window.staleAnalysis);
+ assert.deepEqual(replayStale,[]);
+ report.replay={opaqueOrigin:true,deepLink:true,annotatedPGNs:true,corpusRequests:1,stale:replayStale};
+ await replayContext.close();
  for(const width of [390,1440]){
-  const page=await browser.newPage({viewport:{width,height:900},reducedMotion:"reduce",colorScheme:"light"});
-  page.on("pageerror",e=>report.errors.push(String(e)));page.on("dialog",d=>{report.dialogs.push(d.type());d.dismiss()});
-  page.on("request",r=>{if(!r.url().startsWith(origin)&&!r.url().startsWith("blob:")&&!r.url().startsWith("data:"))report.external.push(r.url())});
+  const context=await browser.newContext({viewport:{width,height:900},reducedMotion:"reduce",colorScheme:"light"});
+  await observeAnalysis(context);
+  const page=await context.newPage();
+  watchPage(page,report);
   await page.goto(origin+"/parent");const frame=page.frameLocator("iframe");
   await frame.locator("rungine-viewer [data-ply=\"10\"]").waitFor();
   await frame.locator("#engine[data-fen]").waitFor({timeout:20000});
@@ -83,7 +87,9 @@ try{
   }
   await frame.locator('body').evaluate(()=>scrollTo(0,0));
   await page.screenshot({path:resolve(output,`home-${width}.png`),fullPage:true});
-  report.cases.push({width,game:lossId,ply:10,fen:history[9].after,depth:await frame.locator("#depth").innerText(),score:await frame.locator("#score").innerText(),screenshot:`home-${width}.png`,visibleGames:await frame.locator(".game").count()});
+  const stale=await frame.locator("body").evaluate(()=>window.staleAnalysis);
+  assert.deepEqual(stale,[]);
+  report.cases.push({width,game:lossId,ply:10,fen:history[9].after,depth:await frame.locator("#depth").innerText(),score:await frame.locator("#score").innerText(),screenshot:`home-${width}.png`,visibleGames:await frame.locator(".game").count(),stale});
   assert.equal(await frame.locator("body").evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   // Bounded gallery volumes use explicit long-name fixtures after the real game capture.
   for(const count of [0,1,8,9]){
@@ -100,8 +106,10 @@ try{
     if(count)assert.match(await frame.locator('.game').first().innerText(),/Long opponent engine development build/);
     await page.screenshot({path:resolve(output,`gallery-${width}-${count}.png`),fullPage:true});
   }
-  await page.close();
+  await context.close();
  }
- assert.deepEqual(report.errors,[]);assert.deepEqual(report.dialogs,[]);assert.deepEqual(report.external,[]);
+ report.external=report.requests.filter(url=>new URL(url).origin!==origin);
+ assert.deepEqual(report.errors,[]);assert.deepEqual(report.consoleErrors,[]);
+ assert.deepEqual(report.dialogs,[]);assert.deepEqual(report.http404s,[]);assert.deepEqual(report.external,[]);
  await writeFile(resolve(output,"gallery.json"),JSON.stringify(report,null,2)+"\n");console.log(JSON.stringify(report,null,2));
-}finally{await browser.close();await new Promise(r=>server.close(r));}
+}finally{await browser?.close();await new Promise(r=>server.close(r));}
