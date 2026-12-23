@@ -188,6 +188,53 @@ notice. A failed write leaves the last successful checkpoint intact, so reload
 may recover an older completed prefix. In an opaque sandbox no checkpoint is
 available; its assets must permit CORS, and local engines use blob workers.
 
+### Headless tournaments from a config file
+
+`cmd/tourney` plays gauntlets and round robins unattended, stores every
+finished game in SQLite and resumes after being killed. It needs a Unix system.
+
+```sh
+go run ./cmd/tourney run --config testdata/tourney/gauntlet.json --out results/g1
+go run ./cmd/tourney resume --out results/g1   # continue after a stop or crash
+go run ./cmd/tourney verify --out results/g1   # re-read and replay games.pgn
+```
+
+The committed gauntlet plays the NGN in `third_party/ngn` at 5,000, 20,000 and
+80,000 nodes a move against Stockfish 17 at 3,000 nodes: 240 games from 40
+openings with both colours. Stockfish is not in this repository; the config
+names a binary and its SHA-256 on the build host, so change `path` and `sha256`
+to run it elsewhere.
+
+The config is JSON; relative paths are resolved from its folder and unknown
+fields are rejected.
+
+| Field | Meaning |
+|---|---|
+| `format` | `gauntlet` (first engine against each other one) or `round-robin` |
+| `gamesPerPair` | even; each opening is played with both colours |
+| `concurrency`, `seed` | games at once; seed for `openings.order: "random"` |
+| `openings` | `file` (PGN with `plies`, or EPD) and `order` (`sequential`, `random`) |
+| `engines[]` | `name`, either `path` (optional `sha256`) or `build` (`dir`, `package`), UCI `options`, and one of `nodes`, `depth`, `movetime` |
+| `clock` | instead of per-engine limits, such as `10+0.1` or `40/60+0.5` |
+| `adjudication` | `resignScore`/`resignMoves`, `drawScore`/`drawMoves`/`drawMinPly`, `maxPlies` |
+| `startupTimeout`, `moveTimeout` | defaults `60s` and `10m` |
+
+The output folder holds `tourney.db`, `games.pgn` (in game order), `summary.txt`
+and `runner.pid`. To stop a runner, signal that PID; killing `go run` leaves the
+runner playing. A folder takes one runner at a time, and `resume` refuses an
+engine binary that has changed. `resume` uses the config and openings saved in
+the folder, not the files they came from.
+
+An engine that crashes, sends an illegal move, never answers `uciok` or stops
+answering loses that game, the PGN's `Forfeit` tag names it and the reason, and
+the tournament goes on. When every engine uses `nodes` or `depth`, the PGN has no
+dates or times; with one thread per engine and engines that search
+deterministically, the same config gives a byte-identical file.
+
+The summary gives each entrant's Elo against the first with a 95% interval from
+the win, draw and loss counts. Games come in colour-swapped pairs and are not
+fully independent. At a score of 0% or 100% only a one-sided bound exists.
+
 ### CLI opening books and PGN
 
 Run a reproducible paired match with a PGN book:
