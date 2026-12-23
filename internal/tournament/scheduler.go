@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -33,6 +36,9 @@ type EngineSpec struct {
 
 	// StartupTimeout bounds UCI initialization and readiness (default 5s).
 	StartupTimeout time.Duration
+
+	// Limit, when set, replaces the scheduler's TimeControl for this engine.
+	Limit *TimeControl `json:",omitempty"`
 }
 
 // Pairing describes one game in the tournament.
@@ -90,7 +96,8 @@ func DefaultEngineFactory(ctx context.Context, spec EngineSpec) (*RunningEngine,
 	if err := eng.Start(ctx); err != nil {
 		return nil, fmt.Errorf("start %s: %w", spec.Name, err)
 	}
-	for k, v := range spec.Options {
+	for _, k := range slices.Sorted(maps.Keys(spec.Options)) {
+		v := spec.Options[k]
 		if err := eng.SetOption(k, v); err != nil {
 			_ = eng.Stop()
 			return nil, fmt.Errorf("setoption %s=%s: %w", k, v, err)
@@ -131,6 +138,10 @@ type SchedulerConfig struct {
 	DrawScore   int
 	DrawMoves   int
 	DrawMinPly  int
+
+	// OmitTimes and ReadyTimeout are forwarded to each game's arbiter.
+	OmitTimes    bool
+	ReadyTimeout time.Duration
 
 	// Event and Site populate PGN tags. Round comes from the Pairing.
 	Event string
@@ -363,6 +374,10 @@ func (s *Scheduler) runOne(ctx context.Context, p Pairing) GameOutcome {
 		StartFEN:      p.StartFEN,
 		StartMoves:    p.StartMoves,
 		TimeControl:   s.cfg.TimeControl,
+		WhiteLimit:    p.White.Limit,
+		BlackLimit:    p.Black.Limit,
+		OmitTimes:     s.cfg.OmitTimes,
+		ReadyTimeout:  s.cfg.ReadyTimeout,
 		MoveGrace:     s.cfg.MoveGrace,
 		MaxMoveTime:   s.cfg.MaxMoveTime,
 		MaxPlies:      s.cfg.MaxPlies,
@@ -411,6 +426,8 @@ func (s *Scheduler) setupFailure(ctx context.Context, p Pairing, side chess.Side
 	arb, err := New(Config{White: placeholder, Black: placeholder,
 		WhiteName: p.White.Name, BlackName: p.Black.Name,
 		StartFEN: p.StartFEN, StartMoves: p.StartMoves, TimeControl: s.cfg.TimeControl,
+		WhiteLimit: p.White.Limit, BlackLimit: p.Black.Limit, OmitTimes: s.cfg.OmitTimes,
+		OpeningName: p.OpeningName, ECO: p.ECO, Variation: p.Variation,
 		Event: s.cfg.Event, Site: s.cfg.Site, Round: p.Round, GameNumber: p.GameNumber})
 	if err != nil {
 		out.Err = err
@@ -421,11 +438,18 @@ func (s *Scheduler) setupFailure(ctx context.Context, p Pairing, side chess.Side
 		name = p.Black.Name
 	}
 	res := &Result{Game: arb.Game(), StartedAt: time.Now(), EndedAt: time.Now(), PlyCount: len(p.StartMoves)}
-	reason := chess.ReasonEngineFailure
+	reason, fault := chess.ReasonEngineFailure, faultStart
+	if errors.Is(cause, uci.ErrEngineCrashed) {
+		fault = faultCrashed
+	}
 	if errors.Is(cause, uci.ErrEngineTimeout) {
-		reason = chess.ReasonTimeForfeit
+		reason, fault = chess.ReasonTimeForfeit, faultNoReady
+		if strings.Contains(cause.Error(), "uciok") {
+			fault = faultNoUCIOK
+		}
 	}
 	arb.adjudicateForfeit(res, side, name, reason, cause)
+	res.Fault = fault
 	out.Result, out.PGN = res, arb.AnnotatedPGN(res)
 	return out
 }

@@ -70,6 +70,16 @@ type Config struct {
 	StartMoves []string
 
 	TimeControl TimeControl
+	// WhiteLimit and BlackLimit, when set, replace TimeControl for that side.
+	WhiteLimit *TimeControl
+	BlackLimit *TimeControl
+
+	// OmitTimes keeps wall-clock data (date, %clk, %emt, %nps) out of the
+	// PGN so fixed-limit games render identically from run to run.
+	OmitTimes bool
+
+	// ReadyTimeout bounds the isready wait before each search (default 5s).
+	ReadyTimeout time.Duration
 
 	// MoveGrace is added to a side's remaining clock when computing how
 	// long to wait for a bestmove. A small grace covers IPC overhead.
@@ -158,6 +168,10 @@ type Result struct {
 	// Cause carries detail when the game ended via forfeit (empty for
 	// natural terminations).
 	Cause error
+
+	// Fault is a short, timing-independent reason for a forfeit that was an
+	// engine's fault (empty otherwise). It is written to the Forfeit tag.
+	Fault string
 }
 
 // Arbiter runs a single game between two engines.
@@ -217,13 +231,25 @@ func New(cfg Config) (*Arbiter, error) {
 	return &Arbiter{
 		cfg:          cfg,
 		game:         game,
-		whiteClock:   cfg.TimeControl.Initial,
-		blackClock:   cfg.TimeControl.Initial,
+		whiteClock:   cfg.tcFor(chess.White).Initial,
+		blackClock:   cfg.tcFor(chess.Black).Initial,
 		startMoveNum: startMoveNum,
 		startSide:    startSide,
 		openingMoves: openingMoves,
 	}, nil
 }
+
+func (c Config) tcFor(side chess.Side) TimeControl {
+	if side == chess.White && c.WhiteLimit != nil {
+		return *c.WhiteLimit
+	}
+	if side == chess.Black && c.BlackLimit != nil {
+		return *c.BlackLimit
+	}
+	return c.TimeControl
+}
+
+func (a *Arbiter) tcFor(side chess.Side) TimeControl { return a.cfg.tcFor(side) }
 
 // parseFENMoveNumber extracts the full move number and side to move
 // from a FEN string. Empty input means startpos (move 1, white).
@@ -296,6 +322,7 @@ func (a *Arbiter) Run(ctx context.Context) (*Result, error) {
 				return result, canceled
 			}
 			a.adjudicateForfeit(result, side, name, chess.ReasonEngineFailure, fmt.Errorf("go: %w", err))
+			result.Fault = faultCrashed
 			return result, nil
 		}
 
@@ -324,23 +351,23 @@ func (a *Arbiter) Run(ctx context.Context) (*Result, error) {
 				return result, err
 			case errors.Is(err, errMoveTimeout):
 				a.adjudicateForfeit(result, side, name, chess.ReasonTimeForfeit, err)
-				return result, nil
-			case errors.Is(err, errEngineCrashed):
-				a.adjudicateForfeit(result, side, name, chess.ReasonEngineFailure, err)
+				result.Fault = faultNoMove
 				return result, nil
 			default:
 				a.adjudicateForfeit(result, side, name, chess.ReasonEngineFailure, err)
+				result.Fault = faultCrashed
 				return result, nil
 			}
 		}
 
 		// Update the clock before validating the move so that a side that
 		// flagged exactly at move time forfeits correctly.
-		if !a.cfg.TimeControl.fixed() {
+		if !a.tcFor(side).fixed() {
 			a.tickClock(side, elapsed)
 			if a.clockExpired(side) {
 				a.adjudicateForfeit(result, side, name, chess.ReasonTimeForfeit,
 					fmt.Errorf("clock expired during move (elapsed=%v)", elapsed))
+				result.Fault = faultClock
 				return result, nil
 			}
 		}
@@ -348,11 +375,13 @@ func (a *Arbiter) Run(ctx context.Context) (*Result, error) {
 		if bm.Move == "" || bm.Move == "0000" {
 			a.adjudicateForfeit(result, side, name, chess.ReasonIllegalMove,
 				fmt.Errorf("engine returned empty bestmove %q", bm.Move))
+			result.Fault = faultIllegal(bm.Move)
 			return result, nil
 		}
 
 		if err := a.game.PushUCI(bm.Move); err != nil {
 			a.adjudicateForfeit(result, side, name, chess.ReasonIllegalMove, err)
+			result.Fault = faultIllegal(bm.Move)
 			return result, nil
 		}
 
@@ -402,8 +431,34 @@ func (a *Arbiter) engineFor(side chess.Side) (Engine, string) {
 	return a.cfg.Black, a.cfg.BlackName
 }
 
+// Fault phrases are fixed: one failure can surface as a failed write, a
+// closed channel or a readiness timeout depending on timing, and the PGN
+// must not depend on which.
+const (
+	faultCrashed = "engine crashed"
+	faultNoUCIOK = "no uciok"
+	faultNoReady = "no reply to isready"
+	faultNoMove  = "no move in time"
+	faultClock   = "clock expired"
+	faultStart   = "failed to start"
+)
+
+// faultIllegal names the bad move, limited to what fits in a PGN tag.
+func faultIllegal(move string) string {
+	move = strings.Map(func(r rune) rune {
+		if r > ' ' && r < 0x7f && r != '"' && r != '\\' {
+			return r
+		}
+		return -1
+	}, move)
+	if len(move) > 12 {
+		move = move[:12]
+	}
+	return strings.TrimSpace("illegal move " + move)
+}
+
 func (a *Arbiter) buildGoParams(side chess.Side) uci.GoParams {
-	tc := a.cfg.TimeControl
+	tc := a.tcFor(side)
 	switch {
 	case tc.FixedMovetime > 0:
 		return uci.GoParams{MoveTime: tc.FixedMovetime}
@@ -423,8 +478,8 @@ func (a *Arbiter) buildGoParams(side chess.Side) uci.GoParams {
 	return uci.GoParams{
 		WhiteTime: a.whiteClock,
 		BlackTime: a.blackClock,
-		WhiteInc:  tc.Increment,
-		BlackInc:  tc.Increment,
+		WhiteInc:  a.tcFor(chess.White).Increment,
+		BlackInc:  a.tcFor(chess.Black).Increment,
 		MovesToGo: movesToGo,
 	}
 }
@@ -435,7 +490,7 @@ func (a *Arbiter) moveDeadline(side chess.Side) (deadline time.Duration) {
 			deadline = a.cfg.MaxMoveTime
 		}
 	}()
-	tc := a.cfg.TimeControl
+	tc := a.tcFor(side)
 	switch {
 	case tc.FixedMovetime > 0:
 		return tc.FixedMovetime + 5*time.Second
@@ -452,7 +507,7 @@ func (a *Arbiter) moveDeadline(side chess.Side) (deadline time.Duration) {
 }
 
 func (a *Arbiter) tickClock(side chess.Side, elapsed time.Duration) {
-	tc := a.cfg.TimeControl
+	tc := a.tcFor(side)
 	var clock *time.Duration
 	var movesInPeriod *int
 	if side == chess.White {
@@ -484,7 +539,7 @@ func (a *Arbiter) tickClock(side chess.Side, elapsed time.Duration) {
 }
 
 func (a *Arbiter) clockExpired(side chess.Side) bool {
-	if a.cfg.TimeControl.Initial == 0 {
+	if a.tcFor(side).Initial == 0 {
 		return false
 	}
 	if side == chess.White {
@@ -500,14 +555,23 @@ func (a *Arbiter) broadcastPosition(result *Result) bool {
 		engine, name := a.engineFor(side)
 		if err := engine.SetPosition(a.cfg.StartFEN, moves); err != nil {
 			a.adjudicateForfeit(result, side, name, chess.ReasonEngineFailure, fmt.Errorf("setposition: %w", err))
+			result.Fault = faultCrashed
 			return true
 		}
 	}
 	for _, side := range []chess.Side{chess.White, chess.Black} {
 		engine, name := a.engineFor(side)
 		if ready, ok := engine.(interface{ IsReady(time.Duration) error }); ok {
-			if err := ready.IsReady(5 * time.Second); err != nil {
+			timeout := a.cfg.ReadyTimeout
+			if timeout <= 0 {
+				timeout = 5 * time.Second
+			}
+			if err := ready.IsReady(timeout); err != nil {
 				a.adjudicateForfeit(result, side, name, chess.ReasonEngineFailure, fmt.Errorf("position readiness: %w", err))
+				result.Fault = faultCrashed
+				if errors.Is(err, uci.ErrEngineTimeout) {
+					result.Fault = faultNoReady
+				}
 				return true
 			}
 		}
@@ -562,7 +626,9 @@ func (a *Arbiter) awaitBestMove(ctx context.Context, engine Engine, deadline tim
 					infoCh = nil
 					continue
 				}
-				latest, hasInfo = info, true
+				if keepInfo(info, latest, hasInfo) {
+					latest, hasInfo = info, true
+				}
 			default:
 				if hasInfo && a.cfg.OnInfo != nil {
 					a.cfg.OnInfo(side, latest)
@@ -588,8 +654,9 @@ func (a *Arbiter) awaitBestMove(ctx context.Context, engine Engine, deadline tim
 				infoCh = nil
 				continue
 			}
-			latest = info
-			hasInfo = true
+			if keepInfo(info, latest, hasInfo) {
+				latest, hasInfo = info, true
+			}
 			emit(info)
 		case <-timer.C:
 			// A queued response wins a simultaneous timer. The arrival
@@ -607,6 +674,13 @@ func (a *Arbiter) awaitBestMove(ctx context.Context, engine Engine, deadline tim
 
 }
 
+// keepInfo reports whether info should replace latest. A line without a score
+// (currmove, "info string") must not blank an earlier scored one.
+func keepInfo(info, latest uci.AnalysisInfo, hasInfo bool) bool {
+	scored := func(i uci.AnalysisInfo) bool { return i.Score.Centipawns != nil || i.Score.Mate != nil }
+	return !hasInfo || scored(info) || !scored(latest)
+}
+
 // recordMove builds a MoveRecord from the move just played. SAN is read
 // off the game's history to avoid duplicating notnil/chess's encoding.
 func (a *Arbiter) recordMove(side chess.Side, move string, info uci.AnalysisInfo, hasInfo bool, elapsed time.Duration) MoveRecord {
@@ -614,7 +688,7 @@ func (a *Arbiter) recordMove(side chess.Side, move string, info uci.AnalysisInfo
 	if side == chess.Black {
 		clock = a.blackClock
 	}
-	if a.cfg.TimeControl.fixed() {
+	if a.tcFor(side).fixed() {
 		clock = 0
 	}
 	return MoveRecord{
@@ -785,7 +859,9 @@ func (a *Arbiter) renderPGN(result *Result) string {
 
 	tag("Event", a.cfg.Event)
 	tag("Site", a.cfg.Site)
-	if !result.StartedAt.IsZero() {
+	if a.cfg.OmitTimes {
+		tag("Date", "????.??.??")
+	} else if !result.StartedAt.IsZero() {
 		tag("Date", result.StartedAt.Format("2006.01.02"))
 	} else {
 		tag("Date", "")
@@ -822,14 +898,23 @@ func (a *Arbiter) renderPGN(result *Result) string {
 		tag("FEN", a.cfg.StartFEN)
 		tag("SetUp", "1")
 	}
-	if tcStr := formatTimeControlPGN(a.cfg.TimeControl); tcStr != "" {
+	white, black := a.tcFor(chess.White), a.tcFor(chess.Black)
+	if tcStr := formatTimeControlPGN(white); tcStr != "" && tcStr == formatTimeControlPGN(black) {
 		tag("TimeControl", tcStr)
 	}
-	if a.cfg.TimeControl.fixed() {
-		tag("SearchLimit", formatSearchLimit(a.cfg.TimeControl))
+	if white.fixed() || black.fixed() {
+		if white == black {
+			tag("SearchLimit", formatSearchLimit(white))
+		} else {
+			tag("WhiteSearchLimit", formatSearchLimit(white))
+			tag("BlackSearchLimit", formatSearchLimit(black))
+		}
 	}
 	if result.Reason != "" && result.Reason != chess.ReasonInProgress {
 		tag("Termination", string(result.Reason))
+	}
+	if result.Fault != "" {
+		tag("Forfeit", result.Loser+": "+result.Fault)
 	}
 
 	sb.WriteByte('\n')
@@ -843,7 +928,7 @@ func (a *Arbiter) renderPGN(result *Result) string {
 			fmt.Fprintf(&sb, "%d... ", moveNum)
 		}
 		sb.WriteString(rec.SAN)
-		if anno := formatAnnotation(rec); i >= len(a.cfg.StartMoves) && anno != "" {
+		if anno := formatAnnotation(rec, a.cfg.OmitTimes); i >= len(a.cfg.StartMoves) && anno != "" {
 			fmt.Fprintf(&sb, " {%s}", anno)
 		}
 		if rec.Side == chess.Black {
@@ -863,15 +948,17 @@ func (a *Arbiter) renderPGN(result *Result) string {
 	return sb.String()
 }
 
-func formatAnnotation(rec MoveRecord) string {
+func formatAnnotation(rec MoveRecord, omitTimes bool) string {
 	var parts []string
 	if eval := formatEval(rec.Info.Score, rec.Side); eval != "" {
 		parts = append(parts, "[%eval "+eval+"]")
 	}
-	if rec.ClockAfter > 0 {
+	if rec.ClockAfter > 0 && !omitTimes {
 		parts = append(parts, "[%clk "+formatExactClock(rec.ClockAfter)+"]")
 	}
-	parts = append(parts, "[%emt "+formatExactClock(rec.Elapsed)+"]")
+	if !omitTimes {
+		parts = append(parts, "[%emt "+formatExactClock(rec.Elapsed)+"]")
+	}
 	if rec.HasInfo {
 		if rec.Info.Depth > 0 {
 			parts = append(parts, fmt.Sprintf("[%%depth %d]", rec.Info.Depth))
@@ -879,7 +966,7 @@ func formatAnnotation(rec MoveRecord) string {
 		if rec.Info.Nodes > 0 {
 			parts = append(parts, fmt.Sprintf("[%%nodes %d]", rec.Info.Nodes))
 		}
-		if rec.Info.NPS > 0 {
+		if rec.Info.NPS > 0 && !omitTimes {
 			parts = append(parts, fmt.Sprintf("[%%nps %d]", rec.Info.NPS))
 		}
 	}

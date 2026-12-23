@@ -144,7 +144,7 @@ func TestAnnotationsPreserveClockArithmeticAndStats(t *testing.T) {
 	elapsed := 123456789 * time.Nanosecond
 	after := 10*time.Second - elapsed + 100*time.Millisecond
 	mate := -3
-	text := formatAnnotation(MoveRecord{Side: chess.Black, Elapsed: elapsed, ClockAfter: after, HasInfo: true, Info: uci.AnalysisInfo{Depth: 12, Nodes: 900, NPS: 1200, Score: uci.Score{Mate: &mate}}})
+	text := formatAnnotation(MoveRecord{Side: chess.Black, Elapsed: elapsed, ClockAfter: after, HasInfo: true, Info: uci.AnalysisInfo{Depth: 12, Nodes: 900, NPS: 1200, Score: uci.Score{Mate: &mate}}}, false)
 	for _, want := range []string{"[%eval #3]", "[%clk 0:00:09.976543211]", "[%emt 0:00:00.123456789]", "[%depth 12]", "[%nodes 900]", "[%nps 1200]"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %s: %s", want, text)
