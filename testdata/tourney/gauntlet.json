@@ -1,0 +1,22 @@
+{
+  "event": "NGN node gauntlet against Stockfish 17",
+  "format": "gauntlet",
+  "gamesPerPair": 80,
+  "concurrency": 8,
+  "seed": 1,
+  "openings": {"file": "openings.pgn", "plies": 10, "order": "random"},
+  "startupTimeout": "60s",
+  "moveTimeout": "120s",
+  "adjudication": {"resignScore": 1000, "resignMoves": 4, "drawScore": 10, "drawMoves": 10, "drawMinPly": 80, "maxPlies": 400},
+  "engines": [
+    {"name": "Stockfish 17 (3k)", "path": "/work/cache/deepdive-1221/rungine/bin/sf17",
+     "sha256": "c6cca501f7dccc3c9f011b26334e269753658a42e10daa0c0185f641f8369e69",
+     "nodes": 3000, "options": {"Threads": "1", "Hash": "16"}},
+    {"name": "NGN 5k", "build": {"dir": "../../third_party/ngn", "package": "./cmd/rungine-browser"},
+     "nodes": 5000, "options": {"Threads": "1", "Hash": "16"}},
+    {"name": "NGN 20k", "build": {"dir": "../../third_party/ngn", "package": "./cmd/rungine-browser"},
+     "nodes": 20000, "options": {"Threads": "1", "Hash": "16"}},
+    {"name": "NGN 80k", "build": {"dir": "../../third_party/ngn", "package": "./cmd/rungine-browser"},
+     "nodes": 80000, "options": {"Threads": "1", "Hash": "16"}}
+  ]
+}
