@@ -7,7 +7,8 @@
 //	hang     ignores everything from then on, including quit
 //	nouciok  never answers "uci"
 //	dead     exits at once, before reading any input
-//	slow*    is a good engine that takes 20ms a move
+//	slow*    is a good engine that takes 20ms a move, and waits in its search
+//	         while the folder "hold" exists beside it, leaving a file there
 package main
 
 import (
@@ -15,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -60,6 +62,7 @@ func main() {
 			}
 			if strings.HasPrefix(kind, "slow") {
 				time.Sleep(20 * time.Millisecond)
+				hold()
 			}
 			move := chess.UCINotation{}.Encode(position, position.ValidMoves()[0])
 			fmt.Println("info depth 1 score cp 0 nodes 1")
@@ -69,6 +72,22 @@ func main() {
 		}
 	}
 	// A hung engine still ends when its runner goes away and stdin closes.
+}
+
+// hold blocks a slow engine's search while the folder "hold" exists beside it,
+// and leaves a file there to show that a game is in progress.
+func hold() {
+	dir := filepath.Join(filepath.Dir(os.Args[0]), "hold")
+	mark := filepath.Join(dir, strconv.Itoa(os.Getpid()))
+	if os.WriteFile(mark, nil, 0o644) != nil {
+		return
+	}
+	for {
+		if _, err := os.Stat(dir); err != nil {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 func parsePosition(fields []string) *chess.Position {

@@ -179,6 +179,11 @@ func TestStopRecordsNoFalseForfeit(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Hold every search, so that no game can end before the engines are killed.
+	hold := filepath.Join(filepath.Dir(runner), "hold")
+	if err := os.Mkdir(hold, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	stopped := filepath.Join(t.TempDir(), "stopped")
 	victim := exec.CommandContext(ctx, runner, "run", "--config", config, "--out", stopped)
 	progress, err := victim.StderrPipe()
@@ -188,39 +193,52 @@ func TestStopRecordsNoFalseForfeit(t *testing.T) {
 	if err := victim.Start(); err != nil {
 		t.Fatal(err)
 	}
-	lines := bufio.NewScanner(progress)
-	for lines.Scan() {
-		if strings.HasPrefix(lines.Text(), "[4/18]") {
+	stored, ended := make(chan struct{}, 18), make(chan struct{})
+	go func() {
+		defer close(ended)
+		for lines := bufio.NewScanner(progress); lines.Scan(); {
+			if strings.HasPrefix(lines.Text(), "[") {
+				stored <- struct{}{}
+			}
+		}
+	}()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if searching, _ := os.ReadDir(hold); len(searching) == 2 { // one in each of two games
 			break
 		}
-	}
-	// Wait for a game in progress, which has two engines, then kill them all.
-	var engines []int
-	for deadline := time.Now().Add(30 * time.Second); len(engines) < 2; time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("no game was running")
 		}
-		engines = engines[:0]
-		links, _ := filepath.Glob("/proc/[0-9]*/exe")
-		for _, link := range links {
-			target, err := os.Readlink(link)
-			if err != nil || target == runner || !strings.HasPrefix(target, filepath.Dir(runner)+"/") {
-				continue
-			}
-			if pid, err := strconv.Atoi(filepath.Base(filepath.Dir(link))); err == nil {
-				engines = append(engines, pid)
-			}
+	}
+	links, _ := filepath.Glob("/proc/[0-9]*/exe")
+	killed := 0
+	for _, link := range links {
+		target, err := os.Readlink(link)
+		if err != nil || target == runner || !strings.HasPrefix(target, filepath.Dir(runner)+"/") {
+			continue
+		}
+		if pid, err := strconv.Atoi(filepath.Base(filepath.Dir(link))); err == nil {
+			syscall.Kill(pid, syscall.SIGKILL)
+			killed++
 		}
 	}
-	for _, pid := range engines {
-		syscall.Kill(pid, syscall.SIGKILL)
+	if killed < 2 {
+		t.Fatalf("%d engines killed", killed)
 	}
-	time.Sleep(100 * time.Millisecond)
+	// A runner that stores the loss does so at once; one that waits for the stop
+	// must get it within its one second.
+	select {
+	case <-stored:
+	case <-time.After(300 * time.Millisecond):
+	}
 	if err := victim.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	io.Copy(io.Discard, progress)
+	<-ended
 	victim.Wait()
+	if err := os.RemoveAll(hold); err != nil {
+		t.Fatal(err)
+	}
 
 	if output, err := exec.CommandContext(ctx, runner, "resume", "--out", stopped).CombinedOutput(); err != nil {
 		t.Fatalf("resume: %v\n%s", err, output)
