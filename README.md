@@ -227,7 +227,8 @@ the folder, not the files they came from.
 
 An engine that crashes, sends an illegal move, never answers `uciok` or stops
 answering loses that game, the PGN's `Forfeit` tag names it and the reason, and
-the tournament goes on. When every engine uses `nodes` or `depth`, the PGN has no
+the tournament goes on. An engine that dies while starting is recorded as
+`failed to start`. When every engine uses `nodes` or `depth`, the PGN has no
 dates or times; with one thread per engine and engines that search
 deterministically, the same config gives a byte-identical file.
 

@@ -140,3 +140,40 @@ func TestBrokenEngines(t *testing.T) {
 		t.Fatalf("fixture processes survived: %v", left)
 	}
 }
+
+// An engine that exits while starting can fail on the write or on the closed
+// pipe; the recorded reason must not depend on which.
+func TestBrokenEnginesDeadAtStartup(t *testing.T) {
+	dir := brokenFixtures(t, "good", "dead")
+	spec := func(name string) EngineSpec {
+		return EngineSpec{Name: name, BinaryPath: filepath.Join(dir, name), StartupTimeout: 10 * time.Second,
+			Limit: &TimeControl{FixedNodes: 1}}
+	}
+	scheduler, err := NewScheduler(SchedulerConfig{
+		Concurrency: 4, MaxPlies: 10, MaxMoveTime: 5 * time.Second, ReadyTimeout: 10 * time.Second,
+		OmitTimes: true, Factory: DefaultEngineFactory,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	outcomes := scheduler.Run(ctx, BuildGauntlet(GauntletSpec{
+		Challenger: spec("good"), Field: []EngineSpec{spec("dead")}, GamesPerOpponent: 20}))
+	if len(outcomes) != 20 {
+		t.Fatalf("%d games, want 20", len(outcomes))
+	}
+	for _, o := range outcomes {
+		if o.Err != nil || o.Result == nil {
+			t.Fatalf("game %d did not finish: %v", o.Pairing.GameNumber, o.Err)
+		}
+		winner := chess.WhiteWins
+		if o.Pairing.White.Name == "dead" {
+			winner = chess.BlackWins
+		}
+		if o.Result.Outcome != winner || o.Result.Loser != "dead" ||
+			!strings.Contains(o.PGN, `[Forfeit "dead: failed to start"]`) {
+			t.Fatalf("game %d: %s", o.Pairing.GameNumber, o.PGN)
+		}
+	}
+}

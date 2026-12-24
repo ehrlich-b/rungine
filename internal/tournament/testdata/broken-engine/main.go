@@ -1,11 +1,12 @@
 // Command broken-engine is a test fixture: a UCI engine whose behaviour is
 // chosen by the file name it was built or copied to. It plays the first legal
-// move, and the broken kinds fail on their third search:
+// move, and the broken kinds fail on their third search unless noted:
 //
 //	crash    exits
 //	illegal  sends an illegal move
 //	hang     ignores everything from then on, including quit
 //	nouciok  never answers "uci"
+//	dead     exits at once, before reading any input
 //	slow*    is a good engine that takes 20ms a move
 package main
 
@@ -22,6 +23,9 @@ import (
 
 func main() {
 	kind := filepath.Base(os.Args[0])
+	if kind == "dead" {
+		os.Exit(3)
+	}
 	in := bufio.NewScanner(os.Stdin)
 	in.Buffer(make([]byte, 64*1024), 1024*1024)
 	position, searches, hung := chess.StartingPosition(), 0, false

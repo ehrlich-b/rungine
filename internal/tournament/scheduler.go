@@ -439,9 +439,6 @@ func (s *Scheduler) setupFailure(ctx context.Context, p Pairing, side chess.Side
 	}
 	res := &Result{Game: arb.Game(), StartedAt: time.Now(), EndedAt: time.Now(), PlyCount: len(p.StartMoves)}
 	reason, fault := chess.ReasonEngineFailure, faultStart
-	if errors.Is(cause, uci.ErrEngineCrashed) {
-		fault = faultCrashed
-	}
 	if errors.Is(cause, uci.ErrEngineTimeout) {
 		reason, fault = chess.ReasonTimeForfeit, faultNoReady
 		if strings.Contains(cause.Error(), "uciok") {
