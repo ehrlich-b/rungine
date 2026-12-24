@@ -73,6 +73,13 @@ func relativeElo(wins, draws, losses int) (mid, lo, hi float64) {
 		}
 		return math.Inf(1), -bound, math.Inf(1)
 	}
+	// All draws also have zero variance, so bound the rate of decisive games
+	// instead, 95% as above, and let them all fall on either side.
+	if draws == n {
+		half := (1 - math.Pow(0.025, 1/float64(n))) / 2
+		bound := -400 * math.Log10(1/(0.5+half)-1)
+		return 0, -bound, bound
+	}
 	pLo, _, pHi := ScoreInterval(wins, draws, losses, 0.95)
 	lo, mid, hi = EloInterval(wins, draws, losses, 0.95)
 	if pLo <= 0 {

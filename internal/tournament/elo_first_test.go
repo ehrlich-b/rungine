@@ -78,3 +78,21 @@ func TestEloIntervalAgainstFirst(t *testing.T) {
 		t.Fatalf("upper end %v", hi)
 	}
 }
+
+// n draws of n games: the 95% bound on the decisive-game rate is
+// d = 1 - 0.025^(1/n), the score interval 0.5 -/+ d/2, and
+// Elo(p) = -400 log10(1/p - 1).
+//
+//	n=2: d = 1 - 0.158114 = 0.841886, upper score 0.920943, Elo 426.517
+//	n=4: d = 1 - 0.397635 = 0.602365, upper score 0.801182, Elo 242.111
+func TestEloIntervalAllDraws(t *testing.T) {
+	for _, c := range []struct {
+		draws int
+		want  float64
+	}{{2, 426.517}, {4, 242.111}} {
+		mid, lo, hi := relativeElo(0, c.draws, 0)
+		if mid != 0 || math.Abs(hi-c.want) > 0.001 || math.Abs(lo+c.want) > 0.001 {
+			t.Errorf("0/%d/0: %v (%v to %v), want 0 -/+ %v", c.draws, mid, lo, hi, c.want)
+		}
+	}
+}
