@@ -2,6 +2,7 @@ package tournament
 
 import (
 	"slices"
+	"strconv"
 	"testing"
 
 	"rungine/internal/chess"
@@ -325,5 +326,46 @@ func TestPickOpening(t *testing.T) {
 	}
 	if got := pickOpening(openings, 2, true); got.Name != "Y" {
 		t.Errorf("pickOpening([X,Y], 2, pair) = %q, want Y", got.Name)
+	}
+}
+
+// Each pair must walk the book on its own: an index shared by all pairs wraps
+// so that a pair sees only a few openings.
+func TestBuildRoundRobinEachPairWalksTheBook(t *testing.T) {
+	var engines []EngineSpec
+	for i := range 5 {
+		engines = append(engines, EngineSpec{Name: string(rune('A' + i))})
+	}
+	var book []Opening
+	for i := range 40 {
+		book = append(book, Opening{Name: strconv.Itoa(i)})
+	}
+	for _, pairMode := range []bool{true, false} {
+		games := BuildRoundRobin(RoundRobinSpec{Engines: engines, Cycles: 20, Openings: book, PairMode: pairMode})
+		if len(games) != 400 {
+			t.Fatalf("%d games, want 400", len(games))
+		}
+		seen := map[[2]string]map[string]int{} // white, black -> opening -> games
+		for i, g := range games {
+			if g.GameNumber != i+1 {
+				t.Fatalf("game %d is numbered %d", i+1, g.GameNumber)
+			}
+			key := [2]string{g.White.Name, g.Black.Name}
+			if seen[key] == nil {
+				seen[key] = map[string]int{}
+			}
+			seen[key][g.OpeningName]++
+		}
+		if len(seen) != 20 {
+			t.Fatalf("%d ordered pairs, want 20", len(seen))
+		}
+		for key, openings := range seen {
+			for c := range 20 {
+				if openings[strconv.Itoa(c)] != 1 {
+					t.Fatalf("pairMode %v: %s as White against %s: opening %d played %d times, want once; %d distinct openings",
+						pairMode, key[0], key[1], c, openings[strconv.Itoa(c)], len(openings))
+				}
+			}
+		}
 	}
 }

@@ -100,9 +100,8 @@ type RoundRobinSpec struct {
 	// Defaults to 1.
 	Cycles int
 
-	// Openings cycle across games. In PairMode each opening is used
-	// twice — once when (i, j) plays it, then again when (j, i) plays
-	// the same line with colors flipped.
+	// Openings is the book. Every pair plays opening c of it in cycle c, once
+	// with each colour, so each pair walks the whole book on its own.
 	Openings []Opening
 	PairMode bool
 
@@ -144,7 +143,7 @@ func BuildRoundRobin(spec RoundRobinSpec) []Pairing {
 					if leg == 1 {
 						white, black = black, white
 					}
-					opening := pickOpening(spec.Openings, gameIdx, spec.PairMode)
+					opening := pickOpening(spec.Openings, c, false)
 					pairings = append(pairings, Pairing{
 						GameNumber: spec.StartGameNumber + gameIdx, Round: strconv.Itoa(c + 1),
 						White: white, Black: black, OpeningName: opening.Name,
