@@ -10,7 +10,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -159,6 +161,76 @@ func TestKillAndResume(t *testing.T) {
 	}
 	if output, err := run("verify", "--out", killed); err == nil || !strings.Contains(output, "PGN error") {
 		t.Fatalf("verify accepted a damaged PGN: %v\n%s", err, output)
+	}
+}
+
+// A service stop signals the engines and the runner together, so an engine can
+// die before the runner notices; that game must not be stored as its loss.
+func TestStopRecordsNoFalseForfeit(t *testing.T) {
+	runner, config := fixtureTournament(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	whole := filepath.Join(t.TempDir(), "whole")
+	if output, err := exec.CommandContext(ctx, runner, "run", "--config", config, "--out", whole).CombinedOutput(); err != nil {
+		t.Fatalf("uninterrupted run: %v\n%s", err, output)
+	}
+	want, err := os.ReadFile(filepath.Join(whole, pgnName))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stopped := filepath.Join(t.TempDir(), "stopped")
+	victim := exec.CommandContext(ctx, runner, "run", "--config", config, "--out", stopped)
+	progress, err := victim.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := victim.Start(); err != nil {
+		t.Fatal(err)
+	}
+	lines := bufio.NewScanner(progress)
+	for lines.Scan() {
+		if strings.HasPrefix(lines.Text(), "[4/18]") {
+			break
+		}
+	}
+	// Wait for a game in progress, which has two engines, then kill them all.
+	var engines []int
+	for deadline := time.Now().Add(30 * time.Second); len(engines) < 2; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no game was running")
+		}
+		engines = engines[:0]
+		links, _ := filepath.Glob("/proc/[0-9]*/exe")
+		for _, link := range links {
+			target, err := os.Readlink(link)
+			if err != nil || target == runner || !strings.HasPrefix(target, filepath.Dir(runner)+"/") {
+				continue
+			}
+			if pid, err := strconv.Atoi(filepath.Base(filepath.Dir(link))); err == nil {
+				engines = append(engines, pid)
+			}
+		}
+	}
+	for _, pid := range engines {
+		syscall.Kill(pid, syscall.SIGKILL)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if err := victim.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	io.Copy(io.Discard, progress)
+	victim.Wait()
+
+	if output, err := exec.CommandContext(ctx, runner, "resume", "--out", stopped).CombinedOutput(); err != nil {
+		t.Fatalf("resume: %v\n%s", err, output)
+	}
+	got, err := os.ReadFile(filepath.Join(stopped, pgnName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("resumed PGN differs:\n%s\n---\n%s", got, want)
 	}
 }
 

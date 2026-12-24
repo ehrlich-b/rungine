@@ -221,7 +221,8 @@ fields are rejected.
 
 The output folder holds `tourney.db`, `games.pgn` (in game order), `summary.txt`
 and `runner.pid`. To stop a runner, signal that PID; killing `go run` leaves the
-runner playing. A folder takes one runner at a time, and `resume` refuses an
+runner playing. Stopping the runner, also with `systemctl stop`, does not count
+its unfinished games; `resume` plays them. A folder takes one runner at a time, and `resume` refuses an
 engine binary that has changed. `resume` uses the config and openings saved in
 the folder, not the files they came from.
 

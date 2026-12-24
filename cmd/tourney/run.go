@@ -301,6 +301,16 @@ func (s *session) play(ctx context.Context) error {
 				}
 				return
 			}
+			// Stopping a service signals the engines along with the runner, and an
+			// engine's closed pipe can be seen before the signal is. Leave such a
+			// game unstored so that resume plays it.
+			if o.Result.Reason == chess.ReasonEngineFailure {
+				select {
+				case <-runCtx.Done():
+					return
+				case <-time.After(time.Second):
+				}
+			}
 			mu.Lock()
 			defer mu.Unlock()
 			if err := s.save(o); err != nil {
